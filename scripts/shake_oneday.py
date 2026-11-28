@@ -384,6 +384,23 @@ def add_horizontal(waves, day, n, band):
       q[~np.isfinite(c)] = -128
       waves["st"][nm][key] = b64_int8(q)
 
+# 揺れが波形で見えなくなる時刻: 4 拠点の上下動の 1 秒ごとの RMS が、どの拠点も窓の中の最大の CUT_FRAC を下回ったあとの最初の時刻。
+#   窓の終わりまで見えていれば None
+CUT_FRAC = 0.03
+def visible_end(wf, stations, w0, w1, band):
+  i0, i1 = int(w0 * RATE), int(w1 * RATE)
+  rms = []
+  for nm in stations:
+    a, b = max(i0 - 30 * RATE, 0), min(i1 + 30 * RATE, len(wf[nm]))
+    y = bandpass(wf[nm][a:b], band)[i0 - a:i0 - a + (i1 - i0)]
+    n = len(y) // RATE
+    rms.append(np.sqrt(np.nanmean(y[:n * RATE].reshape(n, RATE) ** 2, axis=1)))
+  r = np.nanmax(np.vstack(rms), axis=0)
+  if not np.isfinite(r).any():
+    return None
+  above = np.nonzero(r > CUT_FRAC * np.nanmax(r))[0]
+  return w0 + above[-1] + 1.0 if len(above) and above[-1] + 1 < len(r) else None
+
 # 4 拠点の波形({拠点: 物理量の配列}、最初の点が t0 秒)を、拠点の間で共通の物差しで 8 ビットにする
 def encode_waves(ys, t0, rate):
   peaks = [float(np.percentile(np.abs(y[np.isfinite(y)]), 99.9)) for y in ys.values() if np.isfinite(y).any()]
@@ -457,17 +474,20 @@ def japan_map(out, sources):
 # --- まとめ ---
 
 # このページだけの追加の説明(etc/oneday_<日>.csv: 番号, 追加の説明)。クイズの答え(shake_day_<日>.csv)は変えずに、ここに足す
+#   列: 番号, 追加の説明(見どころ), S波(「弱い」と書くと、震源の説明を「S波は … 届く想定だが、弱く見分けにくい」にする)
+#   戻り値 ... {番号: {"extra": 追加の説明, "s_weak": True/False}}
 def read_extra(day):
   import csv
   path = app_paths.ETC_DIR / f"oneday_{day:%Y%m%d}.csv"
   if not path.exists():
     return {}
   with open(path, encoding="utf-8-sig") as f:
-    return {int(r["番号"]): r["追加の説明"].strip() for r in csv.DictReader(f) if r.get("番号", "").strip().isdigit()}
+    return {int(r["番号"]): {"extra": (r.get("追加の説明") or "").strip(), "s_weak": (r.get("S波") or "").strip() == "弱い"}
+            for r in csv.DictReader(f) if (r.get("番号") or "").strip().isdigit()}
 
 # 続けて起きた揺れ(前の終わりから group_gap 秒以内に始まるもの)を 1 つの場面にまとめる
 #   場面: 最初の揺れの番号・種類・色を持ち、parts にそれぞれの揺れ、src に全部の震源。速さはいちばん遅いもの
-PART_KEYS = ("no", "kind", "color", "start", "end", "text", "vis", "note", "extra")
+PART_KEYS = ("no", "kind", "color", "start", "end", "text", "vis", "note", "extra", "cut")
 def group_scenes(items, group_gap):
   scenes = []
   for it in sorted(items, key=lambda e: e["start"]):
@@ -494,8 +514,8 @@ def build(day, out, group_gap=GROUP_GAP):
   events = sd.read_answers(day)
   extra = read_extra(day)
   for ev in events:
-    ev["extra"] = extra.get(ev["no"], "")
-  print(f"揺れの一覧: {len(events)} 件(etc/shake_day_{day:%Y%m%d}.csv)、追加の説明: {len(extra)} 件")
+    ev["extra"] = extra.get(ev["no"], {}).get("extra", "")
+  print(f"揺れの一覧: {len(events)} 件(etc/shake_day_{day:%Y%m%d}.csv)、oneday_{day:%Y%m%d}.csv の指定: {len(extra)} 件")
   wf = sd.cached_waveforms(day, (0.05, 20.0))
   center = jma_match.array_center({nm: c[:2] for nm, c in stations.items()})
   catalog, missing = jma_match.load_catalog(day, day + timedelta(days=1), center)
@@ -555,15 +575,32 @@ def build(day, out, group_gap=GROUP_GAP):
                    "area": list(FIREWORKS_AREA), "last": round(last, 2), "show": [round(show0, 1), round(show1, 1)],
                    "delay": {nm: round(v, 2) for nm, v in delay.items()}})
       print(f"     花火: 最後の強い 1 発 {fmt(last)}({how_last})。{fmt(show0)}〜{fmt(show1)} を見せる")
+    if extra.get(ev["no"], {}).get("s_weak"):
+      for s in srcs:
+        if s["type"] == "far":
+          s["sWeak"] = True
     # 窓: 発生(遠い地震は震源での発生)の少し前から、揺れの終わりの少し後まで
     t_first = min([ev["start"]] + [s["t0"] for s in srcs if "t0" in s])
     pre, post = (3, 3) if ev["kind"] == "有珠山の地震" else (8, 10)   # 有珠山の地震は短いので、前後を短く
     w0 = float(max(0.0, np.floor(t_first - pre)))
     w1 = float(min(86400.0, np.ceil(ev["end"] + post)))
+    # 遠い地震は、S波が全拠点に届くまでは見せる(答えの揺れの終わりが、S波が届く前のことがある。小さな遠い地震は P波しか見えない)
+    s_last = [max(a["s"] for a in s["arr"].values()) for s in srcs if s["type"] == "far" and s.get("arr")]
+    if s_last:
+      w1 = float(min(86400.0, max(w1, np.ceil(max(s_last) + post))))
+    # 長く続く地震の揺れは、波形(4 拠点で同じ倍率)でほとんど見えなくなったら、その先は早送りにする
+    cut = None
+    if ev["kind"] in ("遠くの地震", "少し遠い地震"):
+      t_vis = visible_end(wf, stations, w0, w1, kind["band"])
+      t_min = max([ev["start"]] + s_last)
+      if t_vis is not None and max(t_vis, t_min) + post < w1 - 30:
+        cut = round(max(t_vis, t_min), 1)
+        w1 = float(np.ceil(cut + post))
+        print(f"     揺れが見えなくなる {fmt(cut)} で場面を終える(答えの終わり {fmt(ev['end'])})")
     sound = [s for s in srcs if s["type"] == "sound"]
     if sound:                                   # 花火は、はっきり見える最後の 10 分ほどだけ
       w0, w1 = float(np.floor(sound[0]["show"][0])), float(np.ceil(sound[0]["show"][1] + FIREWORKS_AFTER))
-    items.append({**ev, "color": sd.KIND_COLORS.get(ev["kind"], sd.INK), "w0": w0, "w1": w1,
+    items.append({**ev, "cut": cut, "color": sd.KIND_COLORS.get(ev["kind"], sd.INK), "w0": w0, "w1": w1,
                   "band": list(kind["band"]), "speed": kind["speed"], "span": kind["span"], "src": srcs,
                   "fw": fw if sound else None})
     desc = []
@@ -1453,7 +1490,7 @@ function drawStrip() {
 function srcText(ev) {
   const out = [];
   for (const s of ev.src) {
-    if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km} km)。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く`);
+    if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km} km)。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く${s.sWeak ? "想定だが、弱く見分けにくい" : ""}`);
     else if (s.type === "local") out.push(`震源: ${ev.kind === "発破" ? "採石場" : `有珠山の山頂から ${dirText(s)}(深さ ${s.z.toFixed(1)} km)`}。${hms(s.t0)} に起き、${(Math.min(...Object.values(s.arr).map(a => a.p)) - s.t0).toFixed(1)} 秒で最初の拠点に P波が届く${s.obs ? "(波形の P・S の印の実線は読み取った時刻、点線は計算の見込み)" : "(P・S の印は計算の見込み)"}`);
     else if (s.type === "sound") out.push(`打ち上げ場所から音(空気の振動、秒速 340 m)で届く。Kawaminami まで ${s.delay.Hokudai.toFixed(1)} 秒、Bamba まで ${s.delay.Bamba.toFixed(1)} 秒。地図の輪は、Kawaminami の揺れが大きくなった時刻から、音が届くまでの時間をさかのぼって描いたもの(打ち上げの船は西から東へ動くので、場所は楕円で示す)`);
   }
@@ -1479,7 +1516,7 @@ function showInfo(force) {
     const lab = label(best ? best[0] : "Hokudai");
     const parts = cur.parts.map(p => `<div class="head"><span class="no" style="background:${p.color}">${p.no}</span>
       <span class="kind" style="color:${p.color}">${esc(p.kind)}</span><span class="src">${hms(p.start)}〜${hms(p.end)}・${esc(p.vis)}</span></div>
-      <div class="what">${esc(p.text)}</div><div>${esc(p.note)}</div>${p.extra ? `<div class="extra">${esc(p.extra)}</div>` : ""}`).join("");
+      <div class="what">${esc(p.text)}</div><div>${esc(p.note)}</div>${p.extra ? `<div class="extra">${esc(p.extra)}</div>` : ""}${p.cut ? `<div class="src">${hms(p.cut)} ごろからは揺れが小さく波形ではほとんど見えないので、そこから先は早送りにしています(揺れは ${hm(p.end)} ごろまで続く)</div>` : ""}`).join("");
     const together = cur.parts.length > 1 ? `<div class="src">続けて起きた ${cur.parts.length} つの揺れを、まとめて見せています</div>` : "";
     setInfo(`${parts}${together}<div class="src">${srcText(cur)}</div>
       <div class="src"><a href="${D.dayLink}#${encodeURIComponent(lab)}/z/${Math.round(cur.start)}" target="_blank">この揺れを拡大して聴く ›</a></div>${loading}`);
