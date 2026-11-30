@@ -4,7 +4,7 @@
 #   揺れの無い時間は早送り(1 時間 ≒ 3 秒)、揺れの所では本当の速さ〜数倍に落とす。⏭ で次の揺れへ、下の 1 日の帯で好きな時刻へ
 #   画面: 有珠山のまわりの地図(4 拠点・波の輪)、日本のまわりの小さな地図(遠い地震の震源と輪)、時刻、4 拠点の波形、説明
 #   揺れの一覧は「1日の記録から地震を探す」の答え(etc/shake_day_<日>.csv)。このページだけの見どころは etc/oneday_<日>.csv
-#   (番号, 追加の説明)に書く(クイズの答えは変えない)。震源はここで決める:
+#   (番号, 追加の説明, S波, 出し方)に書く(クイズの答えは変えない)。震源はここで決める:
 #     遠い地震・少し遠い地震 ... 気象庁の震源リスト(P の到着見込みが揺れの始まりに合うもの)。届く時刻は iasp91(jma_match)
 #     有珠山の地震 ... 有珠山の震源リスト(batch_plots/quakes/locate/地震リスト_有珠山付近の地震_locations.csv)。
 #                     無ければパターンマッチングの検出(推定の発生時刻)と、似ているひな形の震源。それも無ければ 4 拠点の P の読み取り(自動)
@@ -56,6 +56,7 @@ SUMMIT = (42.5436, 140.8394)
 GROUP_GAP = 60.0                   # 前の揺れの終わりからこれ以内 [秒] に始まる揺れは、1 つの場面にまとめて見せる
 PICKS_DIR = app_paths.PICKS_DIR    # 有珠山の震源リストの読み取り(「手直し」の列のファイル。震源推定の画面で保存したもの)
 SCENE_WALL = 45.0                  # 1 つの場面にかける時間の目安 [秒](長い揺れは、種類ごとの速さより速くしてこれに収める)
+SHORT_WALL = 25.0                  # oneday_<日>.csv の「出し方」が「短く」の場面にかける時間の目安 [秒](似た余震が続く日を短くする)
 USU_DEPTH = 1.5                    # 有珠山の地震の深さの仮の値 [km](4 拠点の P だけでは深さが決まらないため)
 MAP_ZOOM_USU, MAP_ZOOM_JAPAN = 13, 6
 MAP_MARGIN_KM = 8.5                # 拠点・目印のまわりに広げる地図の幅。スマホの縦長の画面でも、地図の外の余白が出ないように
@@ -68,7 +69,9 @@ KINDS = {
   "花火": {"band": (20.0, 40.0), "speed": 20, "span": 60},
   "地震ではない揺れ": {"band": (0.5, 20.0), "speed": 4, "span": 90},
   "列車": {"band": (0.5, 20.0), "speed": 4, "span": 90},
+  "さらに遠い地震(海外)": {"band": (0.05, 0.5), "speed": 6, "span": 240},   # 遠い海外の地震は、ゆっくりした揺れでないと見えない
 }
+WORLD_NEAR = {"band": (0.1, 5.0), "span": 120}    # 震央距離 30 度までの海外の地震(カムチャツカなど)は、P波・S波がはっきり見える帯域で
 OTHER_KIND = {"band": (0.5, 20.0), "speed": 4, "span": 60}
 FAR_KINDS = ("遠くの地震", "少し遠い地震")
 
@@ -258,6 +261,98 @@ def far_source(q, day, stations):
           "arr": arr, "tt": far_tables(q["深さ[km]"], q["dist_km"] * 1.3)}
 
 
+# --- さらに遠い地震(海外): USGS の地震の一覧 ---
+WORLD_KIND = "さらに遠い地震(海外)"
+WORLD_MIN_M = 5.0                  # USGS から取る地震の大きさの下限
+WORLD_BEFORE = 900.0               # 揺れの始まりより、最初の P波がこの秒数前までに届く地震も候補にする(最初の P波が弱くて見えず、あとの波が見えることがある)
+WORLD_TRAVEL_WALL = 12.0           # 地震が起きてから揺れが見え始めるまで(波が地球を伝わる間)にかける時間の目安 [秒](画面の上の時間)
+WORLD_CACHE = app_paths.OUTPUT_DIR / "shake_oneday"
+WORLD_ASPECT = 0.75                # 世界の地図の高さ / 幅の下限(横長すぎないように)
+
+# その日(日本時間)の前後に起きた M5 以上の地震(USGS)。取得したものは output/shake_oneday/usgs_<日>.csv に保存して次から使う
+#   出典: U.S. Geological Survey, Earthquake Hazards Program, ANSS Comprehensive Earthquake Catalog (ComCat)
+def usgs_day(day):
+  import urllib.parse
+  import urllib.request
+  import world_quakes as wq
+  path = WORLD_CACHE / f"usgs_{day:%Y%m%d}.csv"
+  if not path.exists():
+    start, end = day - timedelta(hours=9, minutes=30), day + timedelta(hours=15)    # 日本時間の前の日の 23:30〜(世界時で問い合わせる)
+    query = urllib.parse.urlencode({"format": "csv", "starttime": f"{start:%Y-%m-%dT%H:%M:%S}", "endtime": f"{end:%Y-%m-%dT%H:%M:%S}",
+                                    "minmagnitude": f"{WORLD_MIN_M:g}", "orderby": "time-asc", "eventtype": "earthquake"})
+    req = urllib.request.Request(f"{wq.URL}?{query}", headers={"User-Agent": "UsuMantenViewer"})
+    with urllib.request.urlopen(req, timeout=60) as res:
+      text = res.read().decode("utf-8", errors="replace")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+  return wq.parse_usgs(path.read_text(encoding="utf-8"))
+
+def world_phases(dist_deg, depth):
+  import jma_match
+  import world_quakes as wq
+  out = []
+  for phases in (wq.P_PHASES, wq.S_PHASES):
+    arr = jma_match.model().get_travel_times(source_depth_in_km=max(depth, 0.0), distance_in_degree=dist_deg, phase_list=phases)
+    out.append(round(min((a.time for a in arr), default=float("nan")), 2))
+  return out
+
+# 揺れ(始まり〜終わり)に合う海外の地震: 最初の P波が「始まりの WORLD_BEFORE 秒前〜1 分後」に届くもののうち、いちばん大きいもの。
+#   揺れの終わりまでに最初の P波が届く、同じくらい大きな地震(続けて起きたもの)も入れる
+def match_world(ev, quakes, day, center):
+  from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
+  cand = []
+  for q in quakes:
+    dm, _, _ = gps2dist_azimuth(center[0], center[1], q["緯度"], q["経度"])
+    p, _ = world_phases(round(kilometers2degrees(dm / 1000), 2), round(q["深さ[km]"]))
+    tp = (q["日時"] - day).total_seconds() + p
+    if q["M"] and ev["start"] - WORLD_BEFORE <= tp <= ev["end"]:
+      cand.append((q, tp))
+  first = [c for c in cand if c[1] <= ev["start"] + 60]
+  if not first:
+    return []
+  main = max(first, key=lambda c: c[0]["M"])[0]
+  return [main] + [q for q, _ in cand if q is not main and q["M"] >= main["M"] - 0.5]
+
+def world_source(q, day, stations, center, place):
+  from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
+  t0 = (q["日時"] - day).total_seconds()
+  arr = {}
+  for nm, (lat, lon, _) in stations.items():
+    dm, _, _ = gps2dist_azimuth(lat, lon, q["緯度"], q["経度"])
+    p, s = world_phases(round(kilometers2degrees(dm / 1000), 2), round(q["深さ[km]"]))
+    arr[nm] = {"p": round(t0 + p, 2), "s": round(t0 + s, 2) if np.isfinite(s) else None}
+  dm, az, _ = gps2dist_azimuth(center[0], center[1], q["緯度"], q["経度"])
+  km = dm / 1000
+  # 震央距離 → 最初の P波・S波が届くまでの秒の表(地図の輪と波面)。遠いほど刻みを粗く
+  step = 10.0 if km < 2500 else 100.0
+  kms = np.arange(0.0, min(km * 1.3, 20000.0) + step, step)
+  p_t, s_t = [], []
+  for d in kms:
+    p, s = world_phases(round(kilometers2degrees(max(d, 1.0)), 2), round(q["深さ[km]"]))
+    p_t.append(p if np.isfinite(p) else None)
+    s_t.append(s if np.isfinite(s) else None)
+  # 波が届かない距離(影)は、前後の値でうめる(輪が途中で消えないように)
+  for a in (p_t, s_t):
+    last = None
+    for i, v in enumerate(a):
+      if v is None and last is not None:
+        a[i] = last
+      last = a[i] if a[i] is not None else last
+    nxt = next((v for v in a if v is not None), 0.0)
+    for i, v in enumerate(a):
+      if v is None:
+        a[i] = nxt
+  return {"type": "far", "world": True, "lat": q["緯度"], "lon": q["経度"], "z": round(q["深さ[km]"]), "t0": round(t0, 2),
+          "m": q["M"], "place": place, "usgs": q["震央地名"], "km": round(km), "deg": round(kilometers2degrees(km), 1),
+          "az": round(az, 1), "arr": arr, "tt": {"km": kms.tolist(), "p": p_t, "s": s_t}}
+
+# 答えの「内容」の先頭(「 M」の前まで)を震源の名前にする(例: 「カムチャツカ半島東方沖 M8.8(…)」)
+def world_place(text):
+  import re
+  m = re.match(r"\s*(.+?)\s+M\d", text)
+  return m.group(1) if m else text.split("(")[0]
+
+
 # --- 花火: Kawaminami の揺れの山ごとに、打ち上げの時刻を逆算する ---
 # --- 花火: 20〜40 Hz(音で揺れる帯域。50 Hz に間引いた記録には無いので、元の 250 Hz の記録から作る) ---
 FIREWORKS_BAND = (20.0, 40.0)
@@ -328,14 +423,21 @@ def fireworks_bursts(y, t0, w0, w1, delay):
 # --- 波形と 1 日の揺れの強さ ---
 
 # 揺れの窓の 4 拠点の上下動。拠点の間で共通の物差し(4 拠点の 99.9 % の最大)で 8 ビットにする
-def event_waves(wf, stations, w0, w1, band):
+# 1 つの拠点の、帯域 band の上下動(w0〜w1 秒、RATE)
+def event_waves_raw(wf, nm, w0, w1, band):
+  i0, i1 = int(w0 * RATE), int(w1 * RATE)
+  a, b = max(i0 - 30 * RATE, 0), min(i1 + 30 * RATE, len(wf[nm]))
+  return np.nan_to_num(bandpass(wf[nm][a:b], band)[i0 - a:i0 - a + (i1 - i0)])
+
+#   core ... 縦の大きさを決める範囲 (始まり, 終わり)(窓の外の、となりの大きな揺れで小さくならないように)
+def event_waves(wf, stations, w0, w1, band, core=None):
   i0, i1 = int(w0 * RATE), int(w1 * RATE)
   ys = {}
   for nm in stations:
     a, b = max(i0 - 30 * RATE, 0), min(i1 + 30 * RATE, len(wf[nm]))
     y = bandpass(wf[nm][a:b], band)[i0 - a:i0 - a + (i1 - i0)]
     ys[nm] = y
-  return encode_waves(ys, w0, RATE)
+  return encode_waves(ys, w0, RATE, core)
 
 # 揺れの窓の 4 拠点の水平動の変位(東西・南北)。元の 250 Hz の記録を、場面の周波数で絞ってから積分する
 #   (積分で出る長い周期のずれは、もう一度、場面の周波数の下の端で除く)。地震計の N は真北に合わせてある前提
@@ -402,8 +504,12 @@ def visible_end(wf, stations, w0, w1, band):
   return w0 + above[-1] + 1.0 if len(above) and above[-1] + 1 < len(r) else None
 
 # 4 拠点の波形({拠点: 物理量の配列}、最初の点が t0 秒)を、拠点の間で共通の物差しで 8 ビットにする
-def encode_waves(ys, t0, rate):
-  peaks = [float(np.percentile(np.abs(y[np.isfinite(y)]), 99.9)) for y in ys.values() if np.isfinite(y).any()]
+def encode_waves(ys, t0, rate, core=None):
+  def part(y):
+    if core is None:
+      return y
+    return y[max(0, int((core[0] - t0) * rate)):max(0, int((core[1] - t0) * rate))]
+  peaks = [float(np.percentile(np.abs(part(y)[np.isfinite(part(y))]), 99.9)) for y in ys.values() if np.isfinite(part(y)).any()]
   scale = max(peaks) if peaks else 1.0
   out = {"t0": t0, "rate": rate, "scale": round(scale / 1000, 4), "st": {}}   # scale は µm/s
   for nm, y in ys.items():
@@ -470,19 +576,62 @@ def japan_map(out, sources):
   return {"src": "map_japan.jpg", "south": s2, "north": n2, "west": w2, "east": e2,
           "w": int(img.shape[1]), "h": int(img.shape[0])}
 
+# 海外の地震の小さな地図(Web メルカトル)。経度は有珠山から東回りにつなぐ(太平洋をまたぐ地図。東の端は 180 度をこえることがある)
+def world_map(out, sources):
+  import gsi_tiles
+  import sp_locate
+  lon0 = SUMMIT[1]
+  lons = [lon0] + [lon0 + ((s["lon"] - lon0 + 180) % 360 - 180) if abs((s["lon"] - lon0 + 180) % 360 - 180) < 120
+                   else s["lon"] % 360 for s in sources]
+  lats = [SUMMIT[0]] + [s["lat"] for s in sources]
+  west, east = min(lons) - 15, max(lons) + 15
+  south, north = max(-70.0, min(lats) - 12), min(75.0, max(lats) + 12)
+  if east - west < 60:
+    c = (east + west) / 2
+    west, east = c - 30, c + 30
+  if north - south < 40:
+    c = (north + south) / 2
+    south, north = max(-70.0, c - 20), min(75.0, c + 20)
+  # 小さな地図の枠(正方形に近い)に合うように、横長すぎる地図は南北に広げる(高さ / 幅 が WORLD_ASPECT になるまで)
+  def merc(lat):
+    return np.log(np.tan(np.pi / 4 + np.radians(lat) / 2))
+  while (merc(north) - merc(south)) / np.radians(east - west) < WORLD_ASPECT and (south > -65 or north < 75):
+    south, north = max(-65.0, south - 1), min(75.0, north + 1)
+  # 幅も高さも 1600 px をこえない、いちばん細かいズーム
+  z = 2
+  for zz in range(5, 1, -1):
+    x0, y0 = gsi_tiles.lonlat_to_tile(west, north, zz)
+    x1, y1 = gsi_tiles.lonlat_to_tile(east, south, zz)
+    if max(x1 - x0, y1 - y0) * 256 <= 1600:
+      z = zz
+      break
+  n = 2 ** z
+  def tile(zt, x, y):
+    return sp_locate._tile(zt, x % n, y)
+  # 経度が 180 度をこえる所は、タイルの番号を一周分ずらして取る(lonlat_to_tile は 180 度をこえても x をそのまま延ばす)
+  got = sp_locate.stitch_tiles(south, north, west, east, z=z, tile=tile)
+  if got is None:
+    return None
+  img, (s2, n2, w2, e2) = got
+  save_jpeg(img, out / "map_world.jpg")
+  return {"src": "map_world.jpg", "south": s2, "north": n2, "west": w2, "east": e2,
+          "w": int(img.shape[1]), "h": int(img.shape[0])}
+
 
 # --- まとめ ---
 
 # このページだけの追加の説明(etc/oneday_<日>.csv: 番号, 追加の説明)。クイズの答え(shake_day_<日>.csv)は変えずに、ここに足す
-#   列: 番号, 追加の説明(見どころ), S波(「弱い」と書くと、震源の説明を「S波は … 届く想定だが、弱く見分けにくい」にする)
-#   戻り値 ... {番号: {"extra": 追加の説明, "s_weak": True/False}}
+#   列: 番号, 追加の説明(見どころ), S波(「弱い」と書くと、震源の説明を「S波は … 届く想定だが、弱く見分けにくい」にする),
+#       出し方(「出さない」: このページでは出さない。「短く」: 場面を SHORT_WALL 秒ほどに縮める。どちらも、似た余震が続く日を短くするため)
+#   戻り値 ... {番号: {"extra": 追加の説明, "s_weak": True/False, "show": "" / "出さない" / "短く"}}
 def read_extra(day):
   import csv
   path = app_paths.ETC_DIR / f"oneday_{day:%Y%m%d}.csv"
   if not path.exists():
     return {}
   with open(path, encoding="utf-8-sig") as f:
-    return {int(r["番号"]): {"extra": (r.get("追加の説明") or "").strip(), "s_weak": (r.get("S波") or "").strip() == "弱い"}
+    return {int(r["番号"]): {"extra": (r.get("追加の説明") or "").strip(), "s_weak": (r.get("S波") or "").strip() == "弱い",
+                             "show": (r.get("出し方") or "").strip()}
             for r in csv.DictReader(f) if (r.get("番号") or "").strip().isdigit()}
 
 # 続けて起きた揺れ(前の終わりから group_gap 秒以内に始まるもの)を 1 つの場面にまとめる
@@ -513,6 +662,10 @@ def build(day, out, group_gap=GROUP_GAP):
   elev = {nm: alt / 1000 for nm, (_, _, alt) in stations.items()}    # 拠点の標高 [km](震源の深さは海面下なので、上下の距離は 深さ + 標高)
   events = sd.read_answers(day)
   extra = read_extra(day)
+  hidden = [ev["no"] for ev in events if extra.get(ev["no"], {}).get("show") == "出さない"]
+  if hidden:
+    print(f"  このページでは出さない揺れ: {', '.join(map(str, hidden))}(oneday_{day:%Y%m%d}.csv の「出し方」)")
+    events = [ev for ev in events if ev["no"] not in hidden]
   for ev in events:
     ev["extra"] = extra.get(ev["no"], {}).get("extra", "")
   print(f"揺れの一覧: {len(events)} 件(etc/shake_day_{day:%Y%m%d}.csv)、oneday_{day:%Y%m%d}.csv の指定: {len(extra)} 件")
@@ -525,6 +678,7 @@ def build(day, out, group_gap=GROUP_GAP):
   hypos, detections = {}, []
   if any(e["kind"] in ("有珠山の地震", "発破") for e in events):
     hypos, detections = usu_hypocenters(), template_detections()
+  world = usgs_day(day) if any(e["kind"] == WORLD_KIND for e in events) else []
   items = []
   for ev in events:
     kind = KINDS.get(ev["kind"], OTHER_KIND)
@@ -532,6 +686,11 @@ def build(day, out, group_gap=GROUP_GAP):
     if ev["kind"] in FAR_KINDS:
       for q in match_jma(ev, catalog, day):
         srcs.append(far_source(q, day, stations))
+    elif ev["kind"] == WORLD_KIND:
+      for q in match_world(ev, world, day, center):
+        srcs.append(world_source(q, day, stations, center, world_place(ev["text"])))
+      if srcs and max(s["deg"] for s in srcs) <= 30:
+        kind = dict(kind, **WORLD_NEAR)
     elif ev["kind"] in ("有珠山の地震", "発破"):
       known, how = usu_source(ev, day, hypos, detections)
       band = (1.0, 10.0) if ev["kind"] == "発破" else (5.0, 20.0)
@@ -585,28 +744,32 @@ def build(day, out, group_gap=GROUP_GAP):
     w0 = float(max(0.0, np.floor(t_first - pre)))
     w1 = float(min(86400.0, np.ceil(ev["end"] + post)))
     # 遠い地震は、S波が全拠点に届くまでは見せる(答えの揺れの終わりが、S波が届く前のことがある。小さな遠い地震は P波しか見えない)
-    s_last = [max(a["s"] for a in s["arr"].values()) for s in srcs if s["type"] == "far" and s.get("arr")]
+    s_last = [max(a["s"] for a in s["arr"].values()) for s in srcs if s["type"] == "far" and s.get("arr") and not s.get("world")]
     if s_last:
       w1 = float(min(86400.0, max(w1, np.ceil(max(s_last) + post))))
     # 長く続く地震の揺れは、波形(4 拠点で同じ倍率)でほとんど見えなくなったら、その先は早送りにする
     cut = None
-    if ev["kind"] in ("遠くの地震", "少し遠い地震"):
+    if ev["kind"] in ("遠くの地震", "少し遠い地震", WORLD_KIND):
       t_vis = visible_end(wf, stations, w0, w1, kind["band"])
       t_min = max([ev["start"]] + s_last)
       if t_vis is not None and max(t_vis, t_min) + post < w1 - 30:
         cut = round(max(t_vis, t_min), 1)
         w1 = float(np.ceil(cut + post))
         print(f"     揺れが見えなくなる {fmt(cut)} で場面を終える(答えの終わり {fmt(ev['end'])})")
+    # 海外の地震: 起きてから揺れが見え始めるまで(波が地球を伝わる間)は、見える所より速く進める(tv まで)
+    tv = None
+    if any(s.get("world") for s in srcs) and ev["start"] - 30 > w0 + 60:
+      tv = float(ev["start"] - 30)
     sound = [s for s in srcs if s["type"] == "sound"]
     if sound:                                   # 花火は、はっきり見える最後の 10 分ほどだけ
       w0, w1 = float(np.floor(sound[0]["show"][0])), float(np.ceil(sound[0]["show"][1] + FIREWORKS_AFTER))
-    items.append({**ev, "cut": cut, "color": sd.KIND_COLORS.get(ev["kind"], sd.INK), "w0": w0, "w1": w1,
+    items.append({**ev, "cut": cut, "color": sd.KIND_COLORS.get(ev["kind"], sd.INK), "w0": w0, "w1": w1, "tv": tv,
                   "band": list(kind["band"]), "speed": kind["speed"], "span": kind["span"], "src": srcs,
-                  "fw": fw if sound else None})
+                  "fw": fw if sound else None, "short": extra.get(ev["no"], {}).get("show") == "短く"})
     desc = []
     for s in srcs:
       if s["type"] == "far":
-        desc.append(f"{s['place']} M{s['m']} {s['km']} km 発生 {fmt(s['t0'])}")
+        desc.append(f"{s['place']} M{s['m']} {s['km']} km 発生 {fmt(s['t0'])}" + (f"(USGS: {s['usgs']}、最初の P波 {fmt(s['arr']['Hokudai']['p'])})" if s.get("world") else ""))
       elif s["type"] == "local":
         desc.append(f"{s['how']} ({s['lat']}, {s['lon']}, {s['z']:.1f} km) 発生 {fmt(s['t0'])} ずれ {s['res']} 秒 "
                     f"読み取りの到着 {s['obs']} "
@@ -616,23 +779,41 @@ def build(day, out, group_gap=GROUP_GAP):
     print(f"  {ev['no']:>2} {ev['kind']} {fmt(ev['start'])}  " + (" / ".join(desc) or "震源なし"))
   scenes = group_scenes(items, group_gap)
   for sc in scenes:
-    sc["speed"] = max(sc["speed"], round((sc["w1"] - sc["w0"]) / SCENE_WALL))   # 長い揺れ(大きな地震・花火)は速く
+    wall = SHORT_WALL if sc.pop("short", False) else SCENE_WALL    # 「短く」の場面(まとめた場面は、最初の揺れの指定に従う)
+    sc["speed"] = max(sc["speed"], round((sc["w1"] - (sc.get("tv") or sc["w0"])) / wall))   # 長い揺れ(大きな地震・花火)は速く
+    if sc.get("tv"):                            # 海外の地震の、波が伝わる間の速さ
+      sc["tvSpeed"] = max(sc["speed"], round((sc["tv"] - sc["w0"]) / WORLD_TRAVEL_WALL))
     # 波形は窓の前後に、見える幅の半分を足す(今の時刻を真ん中にして、左右いっぱいに描くため)
     a, b = max(0.0, sc["w0"] - sc["span"] / 2), min(86400.0, sc["w1"] + sc["span"] / 2)
     fw = sc.pop("fw", None)
     if fw:                                      # 花火: 20〜40 Hz の波形(元の 250 Hz の記録から)
       i0, i1 = int(round((a - fw["t0"]) * FIREWORKS_RATE)), int(round((b - fw["t0"]) * FIREWORKS_RATE))
-      waves = encode_waves({nm: y[max(i0, 0):i1] for nm, y in fw["ys"].items()}, fw["t0"] + max(i0, 0) / FIREWORKS_RATE, FIREWORKS_RATE)
+      ys = {nm: y[max(i0, 0):i1] for nm, y in fw["ys"].items()}
+      t0w = fw["t0"] + max(i0, 0) / FIREWORKS_RATE
+      quake = [q for q in sc["parts"] if q["kind"] in FAR_KINDS]
+      if quake:
+        # 花火の最中に届いた地震: 地震の帯域(0.5〜10 Hz)の波形を、花火(20〜40 Hz)の波形に重ねる(それぞれの大きさをそろえて)
+        qband = KINDS[quake[0]["kind"]]["band"]
+        tt = t0w + np.arange(len(next(iter(ys.values())))) / FIREWORKS_RATE
+        qs = {nm: np.interp(tt, a + np.arange(int((b - a) * RATE)) / RATE, event_waves_raw(wf, nm, a, b, qband)) for nm in ys}
+        pf = max(float(np.nanpercentile(np.abs(y), 99.9)) for y in ys.values())
+        pq = max(float(np.nanpercentile(np.abs(y), 99.9)) for y in qs.values())
+        ys = {nm: np.nan_to_num(y) + qs[nm] * (pf / pq if pq > 0 else 1.0) for nm, y in ys.items()}
+        sc["bandText"] = (f"花火は {FIREWORKS_BAND[0]:g}〜{FIREWORKS_BAND[1]:g} Hz、地震は {qband[0]:g}〜{qband[1]:g} Hz の上下動を、"
+                          f"大きさをそろえて重ねたもの")
+      waves = encode_waves(ys, t0w, FIREWORKS_RATE)
     else:
-      waves = event_waves(wf, stations, a, b, sc["band"])
+      waves = event_waves(wf, stations, a, b, sc["band"], (sc["w0"], sc["w1"]))
     n = len(base64.b64decode(next(iter(waves["st"].values()))["d"])) if waves["st"] else 0
     if n:
       add_horizontal(waves, day, n, FIREWORKS_BAND if fw else sc["band"])
     (out / "wave" / f"{sc['no']}.json").write_text(json.dumps(waves, separators=(",", ":")), encoding="utf-8")
     if len(sc["parts"]) > 1:
       print(f"  場面 {sc['no']}: {'・'.join(str(q['no']) for q in sc['parts'])} をまとめる")
-  far = [s for e in items for s in e["src"] if s["type"] == "far"]
-  maps = {"usu": usu_map(out, stations, proj), "japan": japan_map(out, far) if far else None}
+  far = [s for e in items for s in e["src"] if s["type"] == "far" and not s.get("world")]
+  wsrc = [s for e in items for s in e["src"] if s.get("world")]
+  maps = {"usu": usu_map(out, stations, proj), "japan": japan_map(out, far) if far else None,
+          "world": world_map(out, wsrc + far) if wsrc else None}
   marks = {"summit": xy_dict(proj, SUMMIT, "有珠山"), "quarry": xy_dict(proj, QUARRY, "採石場"),
            "fireworks": {**dict(zip(("x", "y"), (round(v, 3) for v in fireworks_center(proj)))),
                          "name": "花火の打ち上げ場所", "area": list(FIREWORKS_AREA)}}
@@ -786,12 +967,12 @@ async function load() {
   for (const st of D.stations) st.lev = b64(st.env, Uint8Array);
   D.envMax = new Uint8Array(D.stations[0].lev.length);
   for (const st of D.stations) for (let i = 0; i < st.lev.length; i++) D.envMax[i] = Math.max(D.envMax[i], st.lev[i]);
-  for (const key of ["usu", "japan"]) {
+  for (const key of ["usu", "japan", "world"]) {
     const m = D.maps[key];
     if (!m) continue;
     const im = new Image(); im.onload = () => draw(); im.src = `${m.src}?v=${D.built || ""}`; S.img[key] = im;
   }
-  if (!D.maps.japan) $("jpBox").classList.add("hide");
+  if (!D.maps.japan && !D.maps.world) $("jpBox").classList.add("hide");
   for (const ev of D.events) for (const s of ev.src) if (s.tt) s.tt.inv = true;
   // 音を左右に振る(拠点の東西の位置)
   const xs = D.stations.map(st => st.x), xm = (Math.min(...xs) + Math.max(...xs)) / 2, xh = (Math.max(...xs) - Math.min(...xs)) / 2 || 1;
@@ -799,7 +980,7 @@ async function load() {
   // 拠点に波(花火は音)が届く時刻の一覧 [時刻, 拠点, "p" | "s" | "snd"]
   D.hits = [];
   for (const ev of D.events) for (const s of ev.src) {
-    if (s.arr) for (const st of D.stations) { const a = s.arr[st.id]; if (a) D.hits.push([a.p, st, "p"], [a.s, st, "s"]); }
+    if (s.arr) for (const st of D.stations) { const a = s.arr[st.id]; if (a) { D.hits.push([a.p, st, "p"]); if (a.s != null) D.hits.push([a.s, st, "s"]); } }
     if (s.type === "sound") for (const [tb, size] of s.bursts) {
       D.hits.push([tb, {size, pan: Math.max(-1, Math.min(1, 0.8 * (s.x - xm) / xh))}, "boom"]);   // 打ち上げ場所で開く「ドン」
       for (const st of D.stations) if (s.delay[st.id] != null) D.hits.push([tb + s.delay[st.id], st, "snd"]);
@@ -829,9 +1010,12 @@ function speedAt(t) {
   const fast = S.fast || FAST;
   let v = fast;
   for (const ev of D.events) {
+    // 海外の地震: 起きてから揺れが見え始めるまで(ev.tv まで)は、波が伝わる間の速さ ev.tvSpeed。tv に近づくと揺れの速さへ落とす
+    const inner = tt => ev.tv && tt < ev.tv ? Math.min(ev.tvSpeed, ev.speed + Math.log(ev.tvSpeed / ev.speed) / BRAKE * (ev.tv - tt)) : ev.speed;
     const d = t < ev.w0 ? ev.w0 - t : t > ev.w1 ? t - ev.w1 : 0;
+    const vin = t < ev.w0 ? inner(ev.w0) : ev.speed;
     // 速さを窓までの距離に比例させると、画面の上の時間では速さが一定の割合で落ちる(なめらかなブレーキ)
-    v = Math.min(v, ev.speed + Math.log(fast / ev.speed) / BRAKE * d);
+    v = Math.min(v, d > 0 ? vin + Math.log(fast / vin) / BRAKE * d : inner(t));
   }
   return v;
 }
@@ -1182,6 +1366,7 @@ function drawMap() {
       const dur = 1.2 * ev.speed * S.mult;       // 画面の上で 1.2 秒ほど光る
       for (const s of ev.src) {
         if (s.arr && s.arr[st.id]) for (const [key, col] of [["p", css("--p")], ["s", css("--s")]]) {
+          if (s.arr[st.id][key] == null) continue;
           const d = (t - s.arr[st.id][key]) / dur;
           if (d >= 0 && d < 1) flash.push([d, col, key === "p" ? "P" : "S"]);
         }
@@ -1273,23 +1458,32 @@ function arrow(g, x0, y0, x1, y1, col) {
   g.lineTo(x1 - 14 * Math.cos(a + 0.45), y1 - 14 * Math.sin(a + 0.45)); g.fill();
 }
 
-// 小さな地図(日本のまわり、Web メルカトル)
+// 小さな地図(Web メルカトル)。日本のまわりの地図と、海外の地震があれば世界の地図(太平洋をまたぐ)。
+//   海外の地震の場面と 1 日の終わりのふり返りは世界の地図、ほかは日本のまわりの地図(無ければ世界の地図)
+function mapKey(t) {
+  if (!D.maps.world) return "japan";
+  if (!D.maps.japan || isEnd(t)) return "world";
+  return showing(t).some(ev => ev.src.some(s => s.world)) ? "world" : "japan";
+}
 function drawJapan() {
-  const m = D.maps.japan;
+  const key = mapKey(S.t), m = D.maps[key];
   if (!m) return;
   const c = $("jp"), [W, H] = fit(c), g = c.getContext("2d"), k = dpr();
   g.setTransform(k, 0, 0, k, 0, 0);
   g.fillStyle = "#dfe8f3"; g.fillRect(0, 0, W, H);
-  const my = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360));
+  const my = lat => Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * Math.PI / 360));
   const sx = (m.east - m.west), sy = my(m.north) - my(m.south);
   const kk = Math.min(W / m.w, H / m.h);           // 地図の全体が入るように
   const iw = m.w * kk, ih = m.h * kk, ox = (W - iw) / 2, oy = (H - ih) / 2;
-  const P = (lat, lon) => [ox + (lon - m.west) / sx * iw, oy + (my(m.north) - my(lat)) / sy * ih];
-  if (S.img.japan && S.img.japan.complete) g.drawImage(S.img.japan, ox, oy, iw, ih);
+  // 経度は地図の西の端から東回りに数える(世界の地図は 180 度をまたぐ)
+  const P = (lat, lon) => { let x = lon - m.west; x = ((x % 360) + 360) % 360; if (x > sx + (360 - sx) / 2) x -= 360;
+    return [ox + x / sx * iw, oy + (my(m.north) - my(lat)) / sy * ih]; };
+  if (S.img[key] && S.img[key].complete) g.drawImage(S.img[key], ox, oy, iw, ih);
   const t = S.t, fs = Math.max(9, Math.min(12, W / 22));
   const evs = showing(t);
   for (const ev of D.events) for (const s of ev.src) {
     if (s.type !== "far" || t < ev.w0) continue;       // まだ起きていない地震は出さない
+    if (key === "japan" && s.world) continue;
     const on = evs.includes(ev);
     const p = P(s.lat, s.lon);
     const pp = popOf(ev);
@@ -1302,10 +1496,13 @@ function drawJapan() {
       const r = ttInv(s.tt, key, t - s.t0);
       if (!(r > 0) || !isFinite(r) || r > s.km * 1.25) continue;
       g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath();
-      for (let i = 0; i <= 72; i++) {
-        const [la, lo] = dest(s.lat, s.lon, i * 5, r);
+      let prev = null;
+      for (let i = 0; i <= 144; i++) {
+        const [la, lo] = dest(s.lat, s.lon, i * 2.5, r);
         const q = P(la, lo);
-        if (i) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]);
+        // 地図の端(経度のつなぎ目)をまたぐ所は線を切る
+        if (prev && Math.abs(q[0] - prev[0]) < iw / 2) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]);
+        prev = q;
       }
       g.stroke();
     }
@@ -1370,7 +1567,7 @@ function drawWave() {
   const L = Math.ceil(Math.max(...D.stations.map(s => g.measureText(s.label).width))) + 12;
   const pw = W - L - Rm, X = tt => L + (tt - (t - span / 2)) / span * pw, mx = L + pw / 2;
   const fine = z > 0.5 && w;
-  text(g, fine ? `${ev.band[0]}〜${ev.band[1]} Hz の上下動(4 拠点で同じ倍率)` : "前後 30 分の揺れの強さ(上下動・10 秒ごと)", L, H - 4, 10, css("--sub"), "left");
+  text(g, fine ? (ev.bandText || `${ev.band[0]}〜${ev.band[1]} Hz の上下動`) + "(4 拠点で同じ倍率)" : "前後 30 分の揺れの強さ(上下動・10 秒ごと)", L, H - 4, 10, css("--sub"), "left");
   const sw = span >= 600 ? `${Math.round(span / 60)} 分` : `${Math.round(span)} 秒`;
   text(g, `幅 ${sw}`, W - Rm, H - 4, 10, css("--sub"), "right");
   D.stations.forEach((st, j) => {
@@ -1400,6 +1597,7 @@ function drawWave() {
       g.globalAlpha = z;
       for (const s of ev.src) if (s.arr && s.arr[st.id]) {
         for (const [key, col] of [["p", css("--p")], ["s", css("--s")]]) {
+          if (s.arr[st.id][key] == null) continue;
           const xx = X(s.arr[st.id][key]);
           if (xx < L || xx > W) continue;
           g.strokeStyle = col; g.lineWidth = 1.5; g.setLineDash(s.arr[st.id][key + "_obs"] ? [] : [3, 3]);
@@ -1490,7 +1688,11 @@ function drawStrip() {
 function srcText(ev) {
   const out = [];
   for (const s of ev.src) {
-    if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km} km)。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く${s.sWeak ? "想定だが、弱く見分けにくい" : ""}`);
+    if (s.type === "far" && s.world) {
+      const mm = sec => sec < 120 ? `${Math.round(sec)} 秒` : `約 ${Math.round(sec / 60)} 分`;
+      const a = s.arr.Hokudai;
+      out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km.toLocaleString()} km。地球の中心から見て ${Math.round(s.deg)} 度)。${hms(s.t0)} に起き、いちばん先の P波は ${mm(a.p - s.t0)}後${a.s != null ? `、S波は ${mm(a.s - s.t0)}後` : ""}に届く(震源は USGS の地震の一覧、日本時間)。小さな地図は世界の地図に替わる`);
+    } else if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km} km)。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く${s.sWeak ? "想定だが、弱く見分けにくい" : ""}`);
     else if (s.type === "local") out.push(`震源: ${ev.kind === "発破" ? "採石場" : `有珠山の山頂から ${dirText(s)}(深さ ${s.z.toFixed(1)} km)`}。${hms(s.t0)} に起き、${(Math.min(...Object.values(s.arr).map(a => a.p)) - s.t0).toFixed(1)} 秒で最初の拠点に P波が届く${s.obs ? "(波形の P・S の印の実線は読み取った時刻、点線は計算の見込み)" : "(P・S の印は計算の見込み)"}`);
     else if (s.type === "sound") out.push(`打ち上げ場所から音(空気の振動、秒速 340 m)で届く。Kawaminami まで ${s.delay.Hokudai.toFixed(1)} 秒、Bamba まで ${s.delay.Bamba.toFixed(1)} 秒。地図の輪は、Kawaminami の揺れが大きくなった時刻から、音が届くまでの時間をさかのぼって描いたもの(打ち上げの船は西から東へ動くので、場所は楕円で示す)`);
   }

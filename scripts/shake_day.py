@@ -86,7 +86,7 @@ def hour_level(x):
   return float(np.median(a)) if a.size else 0.0
 
 KIND_COLORS = {"有珠山の地震": "#1565c0", "発破": "#d84e00", "遠くの地震": "#2e7d32", "少し遠い地震": "#2e7d32", "花火": "#c2185b",
-               "地震ではない揺れ": "#757575", "列車": "#6d4c41"}
+               "地震ではない揺れ": "#757575", "列車": "#6d4c41", "さらに遠い地震(海外)": "#6a1b9a"}
 
 # 答えの一覧を読む。戻り値 ... [{"no", "kind", "start", "end"(日の始まりからの秒), "text", "vis", "note"}, ...]
 def read_answers(day, path=None):
