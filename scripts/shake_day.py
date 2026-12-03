@@ -13,7 +13,7 @@
 #                 (時刻表は転載できないので載せず、JR北海道の Web サイトで調べてもらう)、
 #                 そのあとに揺れのある時間のページだけを、揺れの時間に色を付けて番号を入れたもの
 #   答えの一覧 etc/shake_day_<日>.csv: 番号, 種類, 始まり, 終わり(時:分:秒), 内容, 見え方(はっきり・見える・弱い), 説明
-#   省略すると batch_plots/quiz/day/<日>/ に day_<拠点>.pdf を書く(拠点はページの題と同じ発表用の名前。Hokudai → Kawaminami など)
+#   省略すると batch_plots/quiz/day_paper/<日>/ に day_<拠点>.pdf を書く(拠点はページの題と同じ発表用の名前。Hokudai → Kawaminami など)
 import argparse
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,7 +26,7 @@ import shake_quiz as sq
 
 RATE = 50                # 保存・描画する波形のサンプリング [Hz](20 Hz までの揺れが描ける)
 CACHE_DIR = app_paths.OUTPUT_DIR / "shake_day"
-OUTPUT_DIR = sq.OUTPUT_DIR / "day"
+OUTPUT_DIR = sq.OUTPUT_DIR / "day_paper"   # 紙の版(画面の版は day。サーバーの day/ に置く)
 GAIN = 30.0              # 段の間隔の半分 = その 1 時間のふだんの揺れ × GAIN
 CLIP = 0.6               # 段の間隔の 0.6 倍(上下それぞれ)をこえる揺れは切る
 MAX_ROWS = 3.0           # 切らない版(--no-clip): その 1 時間の最大の揺れが、段の間隔の MAX_ROWS 倍になるようにする
@@ -232,7 +232,7 @@ def main():
   parser.add_argument("--band", nargs=2, type=float, default=[0.5, 20.0], metavar=("下限", "上限"), help="帯域 [Hz](既定 0.5 20)")
   parser.add_argument("--stations", nargs="*", default=sq.STATIONS, help="拠点(既定は 4 拠点)")
   parser.add_argument("--hours", default="0-23", help="時(例: 0-23、19、1,11,16-17)")
-  parser.add_argument("-o", "--output", help="出力のフォルダ(省略すると batch_plots/quiz/day/<日>)")
+  parser.add_argument("-o", "--output", help="出力のフォルダ(省略すると batch_plots/quiz/day_paper/<日>)")
   parser.add_argument("--png", action="store_true", help="ページを PNG にも書く")
   parser.add_argument("--no-clip", action="store_true", help="大きな揺れを切らずに、となりの段まではみ出させる")
   parser.add_argument("--answers", action="store_true", help="答えのページ(answers_<拠点>.pdf)も書く(etc/shake_day_<日>.csv)")

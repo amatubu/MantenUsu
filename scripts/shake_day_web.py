@@ -15,7 +15,7 @@
 #
 #     python3 scripts/shake_day_web.py 2026-07-08 [--stations Mimatsu ...] [--hours 0-23] [-o 出力のフォルダ] [--page-only]
 #   --page-only ... 画像と波形は作り直さず、ページ(index.html)だけを書き直す
-#   省略すると batch_plots/quiz/day_web/<日>/ に書き、日の一覧のページ batch_plots/quiz/day_web/index.html も書き直す
+#   省略すると batch_plots/quiz/day/<日>/ に書き、日の一覧のページ batch_plots/quiz/day/index.html も書き直す
 import argparse
 import html
 import json
@@ -30,7 +30,7 @@ import shake_quiz as sq
 import station_names
 from quake_wave_view import encode_samples, filter_sections, script_json, true_ranges
 
-OUTPUT_DIR = sq.OUTPUT_DIR / "day_web"
+OUTPUT_DIR = sq.OUTPUT_DIR / "day"   # サーバーの day/ にそのまま置く(紙の版は day_paper)
 IMAGE_BAND = (0.5, 20.0)        # 1 時間の図(紙と同じ)
 DATA_BAND = (0.05, 20.0)        # 拡大用の波形(フィルタ L も使えるように、低いほうを広く)
 FINE = 4                        # 拡大用の波形の細かさ: その 1 時間のふだんの揺れ(0.5〜20 Hz)の 1/FINE を 1 にする
@@ -919,7 +919,7 @@ def main():
   parser.add_argument("day", help="日(例: 2026-07-08)")
   parser.add_argument("--stations", nargs="*", default=sq.STATIONS, help="拠点(既定は 4 拠点)")
   parser.add_argument("--hours", default="0-23", help="時(例: 0-23、19、1,11,16-17)")
-  parser.add_argument("-o", "--output", help="出力のフォルダ(省略すると batch_plots/quiz/day_web/<日>)")
+  parser.add_argument("-o", "--output", help="出力のフォルダ(省略すると batch_plots/quiz/day/<日>)")
   parser.add_argument("--page-only", action="store_true", help="画像と波形は作り直さず、ページだけを書き直す")
   args = parser.parse_args()
   setup_japanese_font()
