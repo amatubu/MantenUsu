@@ -258,7 +258,7 @@ def far_source(q, day, stations):
     arr[nm] = {"p": round(t0 + p, 2), "s": round(t0 + s, 2)}
   return {"type": "far", "lat": q["緯度"], "lon": q["経度"], "z": q["深さ[km]"], "t0": round(t0, 2),
           "m": q["M"], "place": q["震央地名"], "km": round(q["dist_km"]), "az": round(q["azimuth"], 1),
-          "arr": arr, "tt": far_tables(q["深さ[km]"], q["dist_km"] * 1.3)}
+          "arr": arr, "tt": far_tables(q["深さ[km]"], max(q["dist_km"] * 2.5, q["dist_km"] + 600))}   # 輪は有珠山を過ぎても広げる
 
 
 # --- さらに遠い地震(海外): USGS の地震の一覧 ---
@@ -287,11 +287,13 @@ def usgs_day(day):
     path.write_text(text, encoding="utf-8")
   return wq.parse_usgs(path.read_text(encoding="utf-8"))
 
-def world_phases(dist_deg, depth):
+# P波は、核のふちを回り込む P波(Pdiff)を除く(P波の影ではとても弱く、波形ではまず見えない。影では核を通る P波が最初になる)
+#   diff=True ... Pdiff も入れる(地図の波の輪を、P波の影でも止めずに広げるため)
+def world_phases(dist_deg, depth, diff=False):
   import jma_match
   import world_quakes as wq
   out = []
-  for phases in (wq.P_PHASES, wq.S_PHASES):
+  for phases in ([ph for ph in wq.P_PHASES if diff or ph != "Pdiff"], wq.S_PHASES):
     arr = jma_match.model().get_travel_times(source_depth_in_km=max(depth, 0.0), distance_in_degree=dist_deg, phase_list=phases)
     out.append(round(min((a.time for a in arr), default=float("nan")), 2))
   return out
@@ -314,6 +316,7 @@ def match_world(ev, quakes, day, center):
   return [main] + [q for q, _ in cand if q is not main and q["M"] >= main["M"] - 0.5]
 
 def world_source(q, day, stations, center, place):
+  import jma_match
   from obspy.geodetics import gps2dist_azimuth, kilometers2degrees
   t0 = (q["日時"] - day).total_seconds()
   arr = {}
@@ -325,14 +328,37 @@ def world_source(q, day, stations, center, place):
   km = dm / 1000
   # 震央距離 → 最初の P波・S波が届くまでの秒の表(地図の輪と波面)。遠いほど刻みを粗く
   step = 10.0 if km < 2500 else 100.0
-  kms = np.arange(0.0, min(km * 1.3, 20000.0) + step, step)
-  p_t, s_t = [], []
+  kms = np.arange(0.0, min(km * 2.0, 20000.0) + step, step)   # 輪は有珠山を過ぎても広げる(地球の反対側まで)
+  # P波の輪は 2 つ:
+  #   p  ... まっすぐ通る P波と、P波の影の中(shadow_km より遠く)は核のふちを回り込む P波(Pdiff)。影の中は弱い波として点線で描く。
+  #          TauP の Pdiff は 約 155 度で打ち切られるので、その先は同じ速さで地球の反対側まで延ばす(輪が途中で止まらないように)
+  #   pk ... 核を通る P波(PKIKP・PKiKP など)。有珠山が P波の影に入る地震だけ、実線で描く(波形の P の印と同じ波)
+  import world_quakes as wq
+  depth = max(round(q["深さ[km]"]), 0)
+  p_t, pk_t, s_t, shadow_km = [], [], [], None
   for d in kms:
-    p, s = world_phases(round(kilometers2degrees(max(d, 1.0)), 2), round(q["深さ[km]"]))
-    p_t.append(p if np.isfinite(p) else None)
-    s_t.append(s if np.isfinite(s) else None)
+    dd = round(kilometers2degrees(max(d, 1.0)), 2)
+    arrs_d = jma_match.model().get_travel_times(source_depth_in_km=depth, distance_in_degree=dd,
+                                                phase_list=wq.P_PHASES + wq.S_PHASES)
+    tmin = lambda names: min((a.time for a in arrs_d if a.name in names), default=None)
+    direct, diff = tmin(("p", "P")), tmin(("Pdiff",))
+    if shadow_km is None and direct is None and diff is not None:
+      shadow_km = float(d)
+    p_t.append(direct if direct is not None else diff)
+    pk_t.append(tmin(("PKP", "PKiKP", "PKIKP")))
+    s_t.append(tmin(tuple(wq.S_PHASES)))
+  # Pdiff が打ち切られた先: 最後の 2 点の傾きで延ばす
+  last = [i for i, v in enumerate(p_t) if v is not None]
+  if shadow_km is not None and len(last) >= 2 and last[-1] < len(p_t) - 1:
+    i1, i2 = last[-2], last[-1]
+    slope = (p_t[i2] - p_t[i1]) / (kms[i2] - kms[i1])
+    for i in range(i2 + 1, len(p_t)):
+      p_t[i] = p_t[i2] + slope * (kms[i] - kms[i2])
+  p_t = [round(v, 2) if v is not None else None for v in p_t]
+  pk_t = [round(v, 2) if v is not None else None for v in pk_t]
+  s_t = [round(v, 2) if v is not None else None for v in s_t]
   # 波が届かない距離(影)は、前後の値でうめる(輪が途中で消えないように)
-  for a in (p_t, s_t):
+  for a in (p_t, s_t, pk_t):
     last = None
     for i, v in enumerate(a):
       if v is None and last is not None:
@@ -342,9 +368,27 @@ def world_source(q, day, stations, center, place):
     for i, v in enumerate(a):
       if v is None:
         a[i] = nxt
-  return {"type": "far", "world": True, "lat": q["緯度"], "lon": q["経度"], "z": round(q["深さ[km]"]), "t0": round(t0, 2),
-          "m": q["M"], "place": place, "usgs": q["震央地名"], "km": round(km), "deg": round(kilometers2degrees(km), 1),
-          "az": round(az, 1), "arr": arr, "tt": {"km": kms.tolist(), "p": p_t, "s": s_t}}
+  src = {"type": "far", "world": True, "lat": q["緯度"], "lon": q["経度"], "z": round(q["深さ[km]"]), "t0": round(t0, 2),
+         "m": q["M"], "place": place, "usgs": q["震央地名"], "km": round(km), "deg": round(kilometers2degrees(km), 1),
+         "az": round(az, 1), "arr": arr, "tt": {"km": kms.tolist(), "p": p_t, "s": s_t, "pShadowKm": shadow_km}}
+  if shadow_km is not None and shadow_km < km:          # 有珠山が P波の影の中: 核を通る P波の輪も描く
+    src["tt"]["pk"] = pk_t
+  # P波の影(震央距離 約 100〜140 度): まっすぐの P波は届かない。核のふちを回り込む P波(Pdiff)はとても弱く、
+  #   揺れは核を通る P波(PKP)や地表で 1 回はね返った P波(PP)から始まる。それぞれが届くまでの秒を持たせる
+  arrs = jma_match.model().get_travel_times(source_depth_in_km=max(q["深さ[km]"], 0.0), distance_in_degree=src["deg"],
+                                            phase_list=["P", "Pdiff", "PKP", "PKiKP", "PKIKP", "PP"])
+  first = min(((a.time, a.name) for a in arrs if a.name in ("P", "Pdiff")), default=(None, None))
+  if first[1] == "Pdiff":
+    t_of = lambda names: round(min((a.time for a in arrs if a.name in names), default=float("nan")), 1)
+    src["shadow"] = {"pkp": t_of(("PKP", "PKiKP", "PKIKP")), "pp": t_of(("PP",))}
+    # PP波の印(波形・音)。拠点ごとに
+    for nm, (lat, lon, _) in stations.items():
+      dm, _, _ = gps2dist_azimuth(lat, lon, q["緯度"], q["経度"])
+      pp = jma_match.model().get_travel_times(source_depth_in_km=max(q["深さ[km]"], 0.0),
+                                              distance_in_degree=round(kilometers2degrees(dm / 1000), 2), phase_list=["PP"])
+      if pp:
+        arr[nm]["pp"] = round(t0 + min(a.time for a in pp), 2)
+  return src
 
 # 答えの「内容」の先頭(「 M」の前まで)を震源の名前にする(例: 「カムチャツカ半島東方沖 M8.8(…)」)
 def world_place(text):
@@ -430,11 +474,17 @@ def event_waves_raw(wf, nm, w0, w1, band):
   return np.nan_to_num(bandpass(wf[nm][a:b], band)[i0 - a:i0 - a + (i1 - i0)])
 
 #   core ... 縦の大きさを決める範囲 (始まり, 終わり)(窓の外の、となりの大きな揺れで小さくならないように)
-def event_waves(wf, stations, w0, w1, band, core=None):
+STOP_EDGE = 20.0
+#   stop ... この時刻 [秒] より後の記録は使わない(次の場面の大きな揺れが、フィルタで前ににじみ出ないように)
+def event_waves(wf, stations, w0, w1, band, core=None, stop=None):
   i0, i1 = int(w0 * RATE), int(w1 * RATE)
+  if stop is not None:                 # 記録は stop まで使い、見せるのはフィルタの端の乱れを除いて STOP_EDGE 秒前まで
+    i1 = min(i1, int((stop - STOP_EDGE) * RATE))
   ys = {}
   for nm in stations:
     a, b = max(i0 - 30 * RATE, 0), min(i1 + 30 * RATE, len(wf[nm]))
+    if stop is not None:
+      b = min(b, int(stop * RATE))
     y = bandpass(wf[nm][a:b], band)[i0 - a:i0 - a + (i1 - i0)]
     ys[nm] = y
   return encode_waves(ys, w0, RATE, core)
@@ -803,7 +853,9 @@ def build(day, out, group_gap=GROUP_GAP):
                           f"大きさをそろえて重ねたもの")
       waves = encode_waves(ys, t0w, FIREWORKS_RATE)
     else:
-      waves = event_waves(wf, stations, a, b, sc["band"], (sc["w0"], sc["w1"]))
+      # 次の場面の揺れが届く少し前で、波形を終える
+      nxt = next((q for q in scenes if q["start"] > sc["end"]), None)
+      waves = event_waves(wf, stations, a, b, sc["band"], (sc["w0"], sc["w1"]), stop=nxt["start"] - 5 if nxt else None)
     n = len(base64.b64decode(next(iter(waves["st"].values()))["d"])) if waves["st"] else 0
     if n:
       add_horizontal(waves, day, n, FIREWORKS_BAND if fw else sc["band"])
@@ -973,21 +1025,24 @@ async function load() {
     const im = new Image(); im.onload = () => draw(); im.src = `${m.src}?v=${D.built || ""}`; S.img[key] = im;
   }
   if (!D.maps.japan && !D.maps.world) $("jpBox").classList.add("hide");
-  for (const ev of D.events) for (const s of ev.src) if (s.tt) s.tt.inv = true;
+  for (const ev of D.events) for (const s of ev.src) {
+    if (s.tt) s.tt.inv = true;
+    if (s.world && D.maps.world) s.bend = gcBend(D.maps.world, s);
+  }
   // 音を左右に振る(拠点の東西の位置)
   const xs = D.stations.map(st => st.x), xm = (Math.min(...xs) + Math.max(...xs)) / 2, xh = (Math.max(...xs) - Math.min(...xs)) / 2 || 1;
   for (const st of D.stations) st.pan = 0.8 * (st.x - xm) / xh;
   // 拠点に波(花火は音)が届く時刻の一覧 [時刻, 拠点, "p" | "s" | "snd"]
   D.hits = [];
   for (const ev of D.events) for (const s of ev.src) {
-    if (s.arr) for (const st of D.stations) { const a = s.arr[st.id]; if (a) { D.hits.push([a.p, st, "p"]); if (a.s != null) D.hits.push([a.s, st, "s"]); } }
+    // 波が届く音は、その揺れの場面の中で届くものだけ(場面が終わったあとや、次の場面の間に届く波は鳴らさない)
+    const inScene = tt => tt >= ev.w0 && tt <= ev.w1;
+    if (s.arr) for (const st of D.stations) { const a = s.arr[st.id]; if (a) for (const k of ["p", "pp", "s"]) if (a[k] != null && inScene(a[k])) D.hits.push([a[k], st, k === "s" ? "s" : "p"]); }
     if (s.type === "sound") for (const [tb, size] of s.bursts) {
       D.hits.push([tb, {size, pan: Math.max(-1, Math.min(1, 0.8 * (s.x - xm) / xh))}, "boom"]);   // 打ち上げ場所で開く「ドン」
       for (const st of D.stations) if (s.delay[st.id] != null) D.hits.push([tb + s.delay[st.id], st, "snd"]);
     }
   }
-  // 場面が終わったあとに届く波(海外の地震の S波など、場面では見せないもの)は鳴らさない
-  D.hits = D.hits.filter(h => D.events.some(ev => h[0] >= ev.w0 && h[0] <= ev.w1));
   D.hits.sort((a, b) => a[0] - b[0]);
   resize();
   showInfo(true);
@@ -1050,7 +1105,11 @@ function setPlaying(on) {
   $("play").textContent = on ? "⏸ 止める" : (S.t >= 86400 ? "↺ 最初へ" : "▶ 再生");
   if (on) { if (S.t >= 86400) S.t = 0; S.endAt = null; S.endPlayed = 0; ensureAudio(); requestAnimationFrame(tick); }
 }
-function seek(t) { S.t = Math.max(0, Math.min(86400, t)); S.endAt = null; draw(); }
+function seek(t) {
+  S.t = Math.max(0, Math.min(86400, t)); S.endAt = null;
+  $("play").textContent = S.playing ? "⏸ 止める" : (S.t >= 86400 ? "↺ 最初へ" : "▶ 再生");   // 終わりのあとに時刻を選んだら「再生」に戻す
+  draw();
+}
 
 // --- 音: P波・S波(花火は音)が拠点に届いた瞬間に、拠点ごとの高さの音を鳴らす ---
 const NOTES = [523.3, 659.3, 784.0, 880.0, 1046.5];   // ド・ミ・ソ・ラ・ド(拠点の順)
@@ -1303,16 +1362,18 @@ function drawMap() {
       } else if (s.type === "far") {
         const az = s.az * Math.PI / 180, ux = Math.sin(az), uy = Math.cos(az);   // 震源の向き(東・北)
         const cx = (m.x0 + m.x1) / 2, cy = (m.y0 + m.y1) / 2;
-        for (const [key, col, name] of [["p", css("--p"), "P波"], ["s", css("--s"), "S波"]]) {
+        for (const [key, col, name] of [["p", css("--p"), "P波"], ["pk", css("--p"), "核を通るP波"], ["s", css("--s"), "S波"]]) {
+          if (!s.tt[key]) continue;
           const d = ttInv(s.tt, key, t - s.t0);         // 波の先が届いた震央距離 [km]
           const u = s.km - d;                            // 地図の中心から震源の向きへ
           if (!isFinite(d) || u > R || u < -R) continue;
           const bx = cx + ux * u, by = cy + uy * u;
           const a = P(bx - uy * R, by + ux * R), b = P(bx + uy * R, by - ux * R);
-          g.strokeStyle = col; g.lineWidth = 3; g.globalAlpha = 0.85;
-          g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.globalAlpha = 1;
+          const weak = key === "p" && s.tt.pShadowKm != null && d > s.tt.pShadowKm;   // P波の影の中の、弱い P波
+          g.strokeStyle = col; g.lineWidth = weak ? 2 : 3; g.globalAlpha = 0.85; g.setLineDash(weak ? [6, 5] : []);
+          g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0], b[1]); g.stroke(); g.globalAlpha = 1; g.setLineDash([]);
           const lp = P(bx + ux * 0.3, by + uy * 0.3);
-          text(g, name, lp[0], lp[1], fs, col, "center");
+          text(g, weak ? "弱いP波" : name, lp[0], lp[1], fs, col, "center");
         }
         // 震源の向きの矢印(地図のふち)
         // 矢印の先は、地図の真ん中から震源の向きに進んで、ふち(18 px 手前)に当たる所
@@ -1330,7 +1391,13 @@ function drawMap() {
         const nFar = ev.src.filter(q => q.type === "far").length;
         // 矢印と反対側の角に置く(南の地震は左上、北の地震は左下)
         const ly = uy < 0 ? fs + 8 + row * (fs + 6) : H - 8 - (nFar - 1 - row) * (fs + 6);
-        text(g, `${dirs[Math.round(s.az / 22.5) % 16]} ${s.km} km の ${s.place} M${s.m.toFixed(1)}`, 8, ly, fs + 1, ev.color, "left", true);
+        // 海外の地震は、方位は最短経路(大円)の出発の向き。平らな世界地図の上の向きとは違うので、そう書く。
+        //   遠くて方位の細かい違いに意味が無いので 8 方位にし、場面の震源は最初の震源の方位にそろえる
+        const s1 = s.world ? ev.src.find(q => q.world) : s;
+        // 距離は震央距離(有珠山から震央=震源の真上の地表まで、地表に沿って測った距離。波が地中を通る道のりではない)
+        const lab = s.world ? `${dir8(s1.az)}の方位、震央距離 ${s.km.toLocaleString()} km の ${s.place} M${s.m.toFixed(1)}`
+                            : `${dirs[Math.round(s.az / 22.5) % 16]}、震央距離 ${s.km} km の ${s.place} M${s.m.toFixed(1)}`;
+        text(g, lab, 8, ly, fs + 1, ev.color, "left", true);
       } else if (s.type === "sound") {
         const e = P(s.x, s.y), life = Math.max(...Object.values(s.delay)) + 3;   // いちばん遠い拠点に届くまで
         for (const [tb, size] of s.bursts) {
@@ -1367,10 +1434,10 @@ function drawMap() {
     for (const ev of evs) {
       const dur = 1.2 * ev.speed * S.mult;       // 画面の上で 1.2 秒ほど光る
       for (const s of ev.src) {
-        if (s.arr && s.arr[st.id]) for (const [key, col] of [["p", css("--p")], ["s", css("--s")]]) {
+        if (s.arr && s.arr[st.id]) for (const [key, col] of [["p", css("--p")], ["pp", css("--p")], ["s", css("--s")]]) {
           if (s.arr[st.id][key] == null) continue;
           const d = (t - s.arr[st.id][key]) / dur;
-          if (d >= 0 && d < 1) flash.push([d, col, key === "p" ? "P" : "S"]);
+          if (d >= 0 && d < 1) flash.push([d, col, key === "s" ? "S" : key === "pp" ? "PP" : "P"]);
         }
         if (s.type === "sound" && s.delay[st.id] != null) for (const [tb] of s.bursts) {
           const d = (t - tb - s.delay[st.id]) / dur;
@@ -1494,10 +1561,20 @@ function drawJapan() {
     if (!on) text(g, circled(ev.no), p[0] + 6, p[1] - 4, fs - 1, ev.color, "left", true);
     g.globalAlpha = 1;
     if (!on) continue;
-    for (const [key, col] of [["p", css("--p")], ["s", css("--s")]]) {
+    if (key === "world" && s.bend >= GC_BEND) {        // 有珠山から震央への、地表の最短経路(大円)。波はこの線の真下の地中を通って届く
+      g.strokeStyle = ev.color; g.lineWidth = 3; g.globalAlpha = 0.6;
+      gcLine(g, P, iw, D.center.lat, D.center.lon, s.lat, s.lon, 1);
+      g.globalAlpha = 1;
+    }
+    for (const [key, col] of [["p", css("--p")], ["pk", css("--p")], ["s", css("--s")]]) {
+      if (!s.tt[key]) continue;
       const r = ttInv(s.tt, key, t - s.t0);
-      if (!(r > 0) || !isFinite(r) || r > s.km * 1.25) continue;
-      g.strokeStyle = col; g.lineWidth = 2.2; g.beginPath();
+      if (!(r > 0) || !isFinite(r)) continue;          // 表の終わり(有珠山の先まで)で輪は消える
+      // 核を通る P波は、P波の影の中(最初に届く P波になる所)だけ描く(震源の近くに核ではね返って戻る波は、まっすぐの P波よりずっと遅く弱い)
+      if (key === "pk" && r < s.tt.pShadowKm) continue;
+      // P波の影の中(核のふちを回り込む弱い P波)は、細い点線で
+      const weak = key === "p" && s.tt.pShadowKm != null && r > s.tt.pShadowKm;
+      g.strokeStyle = col; g.lineWidth = weak ? 1.4 : 2.2; g.setLineDash(weak ? [4, 4] : []); g.beginPath();
       let prev = null;
       for (let i = 0; i <= 144; i++) {
         const [la, lo] = dest(s.lat, s.lon, i * 2.5, r);
@@ -1506,9 +1583,12 @@ function drawJapan() {
         if (prev && Math.abs(q[0] - prev[0]) < iw / 2) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]);
         prev = q;
       }
-      g.stroke();
+      g.stroke(); g.setLineDash([]);
     }
-    const lab = `${s.place} M${s.m.toFixed(1)}`;
+    // 同じ場面に同じ場所の震源がいくつかあるときは、名前は 1 つにまとめる(例: ベネズエラ北部 M7.2・M7.5)
+    const same = ev.src.filter(q => q.type === "far" && q.place === s.place);
+    if (same[0] !== s) continue;
+    const lab = `${s.place} ${[...same].sort((a, b) => a.t0 - b.t0).map(q => `M${q.m.toFixed(1)}`).join("・")}`;
     g.font = `600 ${fs}px -apple-system,"Hiragino Sans",sans-serif`;
     const hw = g.measureText(lab).width / 2 + 3;
     text(g, lab, Math.max(hw, Math.min(W - hw, p[0])), Math.max(fs + 2, Math.min(H - 14, p[1] + 16)), fs, ev.color, "center", true);
@@ -1522,7 +1602,7 @@ function drawJapan() {
         const f = Math.max(0, Math.min(1, (el - i * POP_STEP) / 0.6)), p = P(s.lat, s.lon);
         if (!f) continue;
         g.strokeStyle = ev.color; g.lineWidth = 2; g.globalAlpha = 0.75; g.setLineDash([6, 4]);
-        g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0] + (u[0] - p[0]) * f, p[1] + (u[1] - p[1]) * f); g.stroke();
+        gcLine(g, P, iw, s.lat, s.lon, D.center.lat, D.center.lon, f);   // 最短経路(大円)に沿って
         g.setLineDash([]); g.globalAlpha = 1;
         const pp = popOf(ev);
         if (pp) { g.strokeStyle = ev.color; g.lineWidth = 3; g.globalAlpha = pp; g.beginPath(); g.arc(p[0], p[1], 6 + 30 * (1 - pp), 0, 7); g.stroke(); g.globalAlpha = 1; }
@@ -1533,6 +1613,42 @@ function drawJapan() {
   g.beginPath(); g.arc(u[0], u[1], 4.5, 0, 7); g.fill(); g.stroke();
   text(g, "有珠山", u[0] - 7, u[1] + 3, fs, "#333", "right", true);
   text(g, "出典: 地理院タイル", W - 3, H - 3, 8, "#555", "right", true);
+}
+// 2 点を結ぶ最短経路(大円)を、1 点めから割合 f のところまで描く(地図の経度のつなぎ目をまたぐ所は線を切る)
+function gcLine(g, P, iw, lat1, lon1, lat2, lon2, f) {
+  g.beginPath();
+  let prev = null;
+  for (const [la, lo] of gcPoints(lat1, lon1, lat2, lon2, f, Math.max(2, Math.ceil(120 * f)))) {
+    const q = P(la, lo);
+    if (prev && Math.abs(q[0] - prev[0]) < iw / 2) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]);
+    prev = q;
+  }
+  g.stroke();
+}
+// 最短経路(大円)の上の n + 1 点 [緯度, 経度](1 点めから割合 f のところまで)
+function gcPoints(lat1, lon1, lat2, lon2, f, n) {
+  const r = Math.PI / 180, v = (la, lo) => [Math.cos(la * r) * Math.cos(lo * r), Math.cos(la * r) * Math.sin(lo * r), Math.sin(la * r)];
+  const a = v(lat1, lon1), b = v(lat2, lon2);
+  const om = Math.acos(Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])));
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const x = f * i / n, ka = om > 1e-9 ? Math.sin((1 - x) * om) / Math.sin(om) : 1 - x, kb = om > 1e-9 ? Math.sin(x * om) / Math.sin(om) : x;
+    const q3 = [0, 1, 2].map(j => ka * a[j] + kb * b[j]);
+    out.push([Math.asin(q3[2]) / r, Math.atan2(q3[1], q3[0]) / r]);
+  }
+  return out;
+}
+// 世界の地図の上で、最短経路(大円)が、有珠山と震源を結ぶまっすぐな線からいちばん離れる所の離れ方(地図の幅に対する割合)
+//   GC_BEND より小さければ、地図の上ではほぼまっすぐなので、場面の間の最短経路の線とその説明は出さない
+const GC_BEND = 0.03;
+function gcBend(m, s) {
+  const my = lat => Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, lat)) * Math.PI / 360));
+  const sx = m.east - m.west;
+  const P = (lat, lon) => { let x = ((lon - m.west) % 360 + 360) % 360; if (x > sx + (360 - sx) / 2) x -= 360;
+    return [x / sx * m.w, (my(m.north) - my(lat)) / (my(m.north) - my(m.south)) * m.h]; };
+  const pts = gcPoints(D.center.lat, D.center.lon, s.lat, s.lon, 1, 60).map(([la, lo]) => P(la, lo));
+  const [a, b] = [pts[0], pts[pts.length - 1]], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  return Math.max(...pts.map(q => Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / L)) / m.w;
 }
 // 緯度・経度から、方位 az [度] へ d [km] 進んだ所
 function dest(lat, lon, az, d) {
@@ -1598,8 +1714,8 @@ function drawWave() {
       const x = w.st[st.id].v, half = rh / 2 * 0.95;
       g.globalAlpha = z;
       for (const s of ev.src) if (s.arr && s.arr[st.id]) {
-        for (const [key, col] of [["p", css("--p")], ["s", css("--s")]]) {
-          if (s.arr[st.id][key] == null) continue;
+        for (const [key, col] of [["p", css("--p")], ["pp", css("--p")], ["s", css("--s")]]) {
+          if (s.arr[st.id][key] == null || s.arr[st.id][key] < ev.w0 || s.arr[st.id][key] > ev.w1) continue;   // 場面の外で届く波の印は描かない
           const xx = X(s.arr[st.id][key]);
           if (xx < L || xx > W) continue;
           g.strokeStyle = col; g.lineWidth = 1.5; g.setLineDash(s.arr[st.id][key + "_obs"] ? [] : [3, 3]);
@@ -1693,13 +1809,21 @@ function srcText(ev) {
     if (s.type === "far" && s.world) {
       const mm = sec => sec < 120 ? `${Math.round(sec)} 秒` : `約 ${Math.round(sec / 60)} 分`;
       const a = s.arr.Hokudai;
-      out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km.toLocaleString()} km。地球の中心から見て ${Math.round(s.deg)} 度)。${hms(s.t0)} に起き、いちばん先の P波は ${mm(a.p - s.t0)}後${a.s != null ? `、S波は ${mm(a.s - s.t0)}後` : ""}に届く(震源は USGS の地震の一覧、日本時間)。小さな地図は世界の地図に替わる`);
-    } else if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から ${s.km} km)。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く${s.sWeak ? "想定だが、弱く見分けにくい" : ""}`);
+      out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から震央(震源の真上の地表)まで、地表に沿って${dir8(ev.src.find(q => q.world).az)}の方位へ ${s.km.toLocaleString()} km(震央距離。地球の中心から見て ${Math.round(s.deg)} 度)。${hms(s.t0)} に起き、${s.shadow && ev.src.indexOf(s) > ev.src.findIndex(q => q.shadow)
+        ? `上と同じく P波の影なので、核を通る P波は ${mm(s.shadow.pkp)}後、PP波は ${mm(s.shadow.pp)}後`
+        : s.shadow
+        ? `有珠山はこの地震の「P波の影」に入るので、地中をまっすぐ通る P波は届かない。届くのは、核を通りぬける・核ではね返る P波(${mm(s.shadow.pkp)}後。波形の P の印)と、地表で 1 回はね返った P波(PP波、${mm(s.shadow.pp)}後。PP の印)。地図の点線の青い輪は、核のふちを回り込むとても弱い P波で、波形ではほとんど見えない。実線の青い輪が核を通る P波で、地球の反対側に向かって集まっていく`
+        : `いちばん先の P波は ${mm(a.p - s.t0)}後`}${a.s == null ? "" : s.shadow ? `。S波もまっすぐは届かず、核を通るもの(SKS波など)が ${mm(a.s - s.t0)}後` : `、S波は ${mm(a.s - s.t0)}後`}に届く(震源は USGS の地震の一覧、日本時間)`);
+    } else if (s.type === "far") out.push(`震源: ${s.place} M${s.m.toFixed(1)}(深さ ${Math.round(s.z)} km、有珠山から震央(震源の真上の地表)まで ${s.km} km(震央距離))。${hms(s.t0)} に起き、P波は ${Math.round(s.arr.Hokudai.p - s.t0)} 秒後、S波は ${Math.round(s.arr.Hokudai.s - s.t0)} 秒後に届く${s.sWeak ? "想定だが、弱く見分けにくい" : ""}`);
     else if (s.type === "local") out.push(`震源: ${ev.kind === "発破" ? "採石場" : `有珠山の山頂から ${dirText(s)}(深さ ${s.z.toFixed(1)} km)`}。${hms(s.t0)} に起き、${(Math.min(...Object.values(s.arr).map(a => a.p)) - s.t0).toFixed(1)} 秒で最初の拠点に P波が届く${s.obs ? "(波形の P・S の印の実線は読み取った時刻、点線は計算の見込み)" : "(P・S の印は計算の見込み)"}`);
     else if (s.type === "sound") out.push(`打ち上げ場所から音(空気の振動、秒速 340 m)で届く。Kawaminami まで ${s.delay.Hokudai.toFixed(1)} 秒、Bamba まで ${s.delay.Bamba.toFixed(1)} 秒。地図の輪は、Kawaminami の揺れが大きくなった時刻から、音が届くまでの時間をさかのぼって描いたもの(打ち上げの船は西から東へ動くので、場所は楕円で示す)`);
   }
+  if (ev.src.some(s => s.world))
+    out.push("小さな地図は世界の地図に替わる。" + (ev.src.some(s => s.world && s.bend >= GC_BEND)
+      ? "地図の線は、地表で有珠山から震央までいちばん短い経路(大円)。波は地表ではなく、この線の真下の地中を通って届く。平らな地図では曲がって見えるが、有珠山を中心にした正距方位図法の地図ではまっすぐな線になる" : ""));
   return out.join("<br>");
 }
+function dir8(az) { return ["北", "北東", "東", "南東", "南", "南西", "西", "北西"][Math.round(az / 45) % 8]; }
 function dirText(s) {
   const dx = s.x - D.marks.summit.x, dy = s.y - D.marks.summit.y, d = Math.hypot(dx, dy);
   if (d < 0.4) return "すぐ下";
