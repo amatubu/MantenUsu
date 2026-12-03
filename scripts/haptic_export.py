@@ -24,6 +24,7 @@ import numpy as np
 
 from haptic_page import HAPTIC, SAMPLE_RATE, haptic_curve
 from quake_wave_view import browser_filtered, decode_samples
+import site_nav
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "batch_plots/quakes/locate/usu_quakes_waves.html"
@@ -217,7 +218,7 @@ def main(argv=None):
       count += 1
     if rows:
       listed.append((ev, rows))
-  (out / "index.html").write_text(index_html(listed, args.common, args.wav), encoding="utf-8")
+  (out / "index.html").write_text(site_nav.add_home_link(index_html(listed, args.common, args.wav), 1), encoding="utf-8")
   print(f"{count} 件と一覧(index.html)を {out} に書きました")
 
 

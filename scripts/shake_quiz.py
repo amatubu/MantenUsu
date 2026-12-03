@@ -34,6 +34,7 @@ import station_names
 import page_common
 from page_common import COMMON_JS, PAGE_JS   # COMMON_JS はほかのスクリプトのために残す
 from quake_wave_view import count_steps, filter_sections, load_stream, script_json, trace_samples
+import site_nav
 
 QUIZ_FILE = "shake_quiz.csv"
 OUTPUT_DIR = app_paths.BATCH_PLOTS_DIR / "quiz"
@@ -316,7 +317,7 @@ def write_page(path, events):
           .replace("__LOADING_CSS__", page_common.LOADING_CSS))
   page = page_common.fill_size(page)
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 # 答えの一覧(先生用。紙に印刷する問題と答えにも使う)

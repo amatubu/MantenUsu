@@ -25,6 +25,7 @@ import haptic_page
 import page_common
 import station_names
 import shake_quiz as sq
+import site_nav
 
 OUTPUT = sq.OUTPUT_DIR / "world.html"
 CACHE_DIR = app_paths.OUTPUT_DIR / "shake_world"
@@ -296,7 +297,7 @@ def write_page(path, events):
           .replace("__LOADING_CSS__", page_common.LOADING_CSS))
   page = page_common.fill_size(page)
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 PAGE = r"""<!DOCTYPE html>

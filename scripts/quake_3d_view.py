@@ -30,6 +30,7 @@ from quake_features import USU_SUMMIT
 from quake_list import TYPE_BLAST, TYPE_QUAKE, TYPE_UNCERTAIN
 from quake_locate import GOOD_RMS, EVENT_STYLES, event_type
 from quake_web_map import depth_color
+import site_nav
 
 USU_LIST_TITLE = "有珠山付近の地震"   # 有珠山付近の地震の一覧の題名(ファイル名を決まった名前にする)
 USU_LIST_FILE = "usu_quakes"
@@ -632,7 +633,7 @@ def write_3d_view(path, items, stations, title, model=None, keep=None, lake_dem=
   page = PAGE.format(title=html.escape(title), plotly_url=PLOTLY_URL, muxer_url=MP4_MUXER_URL,
                      fig=json.dumps(fig, ensure_ascii=False, separators=(",", ":")),
                      meta=json.dumps(meta, ensure_ascii=False, separators=(",", ":")))
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return count
 
 # ページ: 上に切り替えの欄、その下に3Dの図。地震を1つ選ぶと、時刻を図に出し、波形の画像を右下に重ねる
@@ -696,6 +697,7 @@ function loadingStep(text, sub, error) {{
 }}
 </script>
 <div id="bar">
+  <!--home-->
   <label>地表 <select id="surface"><option value="half">半透明</option><option value="opaque">不透明</option>
     <option value="hide">隠す</option></select></label>
   <label>側面 <select id="sides"><option value="half">半透明</option><option value="opaque">不透明</option>

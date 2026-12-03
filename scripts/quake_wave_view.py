@@ -38,6 +38,7 @@ from hypocenter import LOCAL_KINDS, PICK_BAND, LocalProjection, depth_short
 from quake_3d_view import USU_LIST_TITLE, WAVE_PAGE_FILE, event_key, load_hour_from_zips
 from quake_list import TYPE_QUAKE
 from quake_locate import candidate_window, event_type
+import site_nav
 
 BEFORE_SECONDS = 10    # 発生時刻の何秒前から入れるか
 AFTER_SECONDS = 50     # 発生時刻の何秒後まで入れるか
@@ -252,7 +253,7 @@ def write_wave_view(path, events, stations, title):
   mb = len(page.encode("utf-8")) / 1e6
   page = page.replace("__SIZE__", f"{mb:.1f}" if mb >= 1 else f"{mb:.2f}")
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 PAGE = r"""<!DOCTYPE html>

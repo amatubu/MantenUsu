@@ -21,6 +21,7 @@ import station_correction
 import station_names
 import velocity_model
 from hypocenter import LOCAL_KINDS, LocalProjection, locate_event
+import site_nav
 
 OUTPUT_FILE = "usu_quakes_velocity.html"
 CACHE_DIR_NAME = "quake_model_sim"
@@ -265,7 +266,7 @@ def write_page(path, events, results, stations, proj, map_info, profile, summit)
   page = PAGE.replace("__TITLE__", html.escape(TITLE)).replace("__META__", text)
   path = Path(path)
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 

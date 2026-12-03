@@ -29,6 +29,7 @@ import shake_day as sd
 import shake_quiz as sq
 import station_names
 from quake_wave_view import encode_samples, filter_sections, script_json, true_ranges
+import site_nav
 
 OUTPUT_DIR = sq.OUTPUT_DIR / "day"   # サーバーの day/ にそのまま置く(紙の版は day_paper)
 IMAGE_BAND = (0.5, 20.0)        # 1 時間の図(紙と同じ)
@@ -101,7 +102,7 @@ def write_day(out, day, image_wf, data_wf, stations, hours, events, page_only=Fa
           .replace("__IMAGE_NOTE__", f"{IMAGE_BAND[0]:g}〜{IMAGE_BAND[1]:g} Hz の揺れ。大きな揺れは、となりの段まではみ出しています")
           .replace("__COMMON_JS__", page_common.PAGE_JS)
           .replace("__META__", script_json(meta)))
-  (out / "index.html").write_text(page, encoding="utf-8")
+  (out / "index.html").write_text(site_nav.add_home_link(page, 2, [("../index.html", "日の一覧へ")]), encoding="utf-8")
   return out / "index.html"
 
 
@@ -119,7 +120,7 @@ def write_index(folder):
     items.append(f'<li><a href="{page.parent.name}/">{html.escape(meta["title"])}</a>'
                  f'<div class="note">答えの揺れ: {html.escape(note) or "なし"}</div></li>')
   page = INDEX.replace("__ITEMS__", "\n".join(items))
-  (folder / "index.html").write_text(page, encoding="utf-8")
+  (folder / "index.html").write_text(site_nav.add_home_link(page, 1), encoding="utf-8")
   return folder / "index.html"
 
 INDEX = """<!DOCTYPE html>

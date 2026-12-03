@@ -30,6 +30,7 @@ import station_names
 import page_common
 import shake_quiz as sq
 from quake_wave_view import count_steps, load_stream, script_json, trace_samples
+import site_nav
 
 ITEM_FILE = "shake_filter_lab.csv"
 OUTPUT_DIR = sq.OUTPUT_DIR
@@ -138,7 +139,7 @@ def write_page(path, items):
           .replace("__META__", script_json(meta))
           .replace("__WAVES__", blocks))
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 

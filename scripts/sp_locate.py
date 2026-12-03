@@ -35,6 +35,7 @@ import station_names
 from hypocenter import LOCAL_KINDS, PICK_BAND, LocalProjection, depth_for_plot, depth_short, load_stations
 from quake_wave_view import (COMPONENTS, SAMPLE_RATE, count_steps, filter_sections, load_stream, origin_time,
                              pick_lines, script_json, trace_samples)
+import site_nav
 
 PROBLEM_FILE = "sp_locate.csv"
 OUTPUT_DIR = app_paths.BATCH_PLOTS_DIR / "quiz"
@@ -241,7 +242,7 @@ def write_page(path, events, stations_info, map_info, summit):
           .replace("__META__", script_json(meta))
           .replace("__WAVES__", blocks))
   path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(page, encoding="utf-8")
+  path.write_text(site_nav.add_home_link(page), encoding="utf-8")
   return path.stat().st_size
 
 

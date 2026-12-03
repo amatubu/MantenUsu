@@ -39,6 +39,7 @@ import shake_day as sd
 import shake_quiz as sq
 import station_names
 from hypocenter import LocalProjection, load_stations
+import site_nav
 
 OUTPUT_DIR = sq.OUTPUT_DIR / "oneday"
 DAY_LINK = "../../day/{day}/"      # 拡大して聴くページ(サーバーの /usu/day/<日>/)
@@ -879,7 +880,7 @@ def build(day, out, group_gap=GROUP_GAP):
   }
   (out / "day.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
   page = PAGE.replace("__TITLE__", html.escape(meta["title"]))
-  (out / "index.html").write_text(page, encoding="utf-8")
+  (out / "index.html").write_text(site_nav.add_home_link(page, 2, [("../index.html", "日の一覧へ")]), encoding="utf-8")
   return out / "index.html"
 
 def bandpass_day(x):
@@ -980,7 +981,7 @@ select{padding:6px 6px}
 }
 </style></head><body>
 <div id="app">
-  <div id="top"><h1 id="title"></h1><span id="clock">00:00:00</span><span id="speed"></span></div>
+  <div id="top"><!--home--><h1 id="title"></h1><span id="clock">00:00:00</span><span id="speed"></span></div>
   <div class="box" id="mapBox"><canvas id="map"></canvas><div class="credit">出典: 地理院タイル(淡色地図)</div></div>
   <div class="box" id="jpBox"><canvas id="jp"></canvas></div>
   <div class="box" id="waveBox"><canvas id="wave"></canvas></div>
@@ -1922,7 +1923,7 @@ def write_index(folder):
     items.append(f'<li><a href="{path.parent.name}/">{html.escape(meta["title"])}</a>'
                  f'<div class="note">出てくる揺れ: {html.escape(note) or "なし"}</div></li>')
   page = INDEX.replace("__ITEMS__", "\n".join(items))
-  (folder / "index.html").write_text(page, encoding="utf-8")
+  (folder / "index.html").write_text(site_nav.add_home_link(page, 1), encoding="utf-8")
   return folder / "index.html"
 
 INDEX = """<!DOCTYPE html>
