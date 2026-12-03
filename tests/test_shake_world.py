@@ -101,3 +101,14 @@ def test_page_has_haptics(tmp_path):
   assert "__HAPTIC_JS__" not in text and "function hapticPlay(" in text and 'id="feel"' in text
   assert '"haptic":' in text and str(haptic_page.HAPTIC["gamma"]) in text
   assert "function hapticHideOutsideApp(" in text and 'hapticHideOutsideApp($("feel").parentElement)' in text   # アプリの外では出さない
+
+
+def test_encode_scale_until():
+  # あとから届く大きな揺れ(i1 より後)は大きさの基準に入れない(枠の外に切れる)
+  y = np.ones(100)
+  y[80:] = 100.0
+  w = sw.encode_wave(y, 0, 80)
+  assert w["scale"] == 0.001
+  v = np.frombuffer(base64.b64decode(w["d"]), dtype=np.int8)
+  assert v[0] == 85 and v[90] == 127
+  assert np.frombuffer(base64.b64decode(sw.encode_sound(y, 80)), dtype=np.int8)[0] == 127

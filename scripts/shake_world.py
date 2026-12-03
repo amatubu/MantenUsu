@@ -61,8 +61,14 @@ PHASE_NAMES = {"p": "P波", "P": "P波", "PKP": "外核を通るP波", "PKIKP": 
                "s": "S波", "S": "S波", "SKS": "外核を通るS波", "SKIKS": "内核を通るS波", "SS": "地表ではね返ったS波"}
 SOUND_STATION = "Nizaemn"     # 最初に音を出す拠点(遠い地震がいちばんはっきり聞こえる)
 # クイズに無い地震(発生時刻(日本時間、分まで), 画面に出す地名)。USGS の M6 以上の月の一覧からさがす
-#   メキシコ(105°)・コロンビア(122°)は P波の影の地震(まっすぐの P波は届かず、核を通る P波や地表ではね返った P波から揺れ始める)
-EXTRA = [("2026-06-02 07:12", "イタリア南部"), ("2026-07-17 23:48", "メキシコ"), ("2026-08-10 21:34", "コロンビア")]
+#   メキシコ(105°)・コロンビア(122°)・ベネズエラ北部(121°)は P波の影の地震(まっすぐの P波は届かず、核を通る P波や地表ではね返った P波から揺れ始める)
+#   3 つめ(あれば)は設定: also ... 続けて起きて揺れが重なる地震の発生時刻の並び(同じ画面に、うすい波・点線で重ねて描く)、
+#     scale_until ... 波形と音の大きさを、発生からこの秒までの揺れでそろえる(あとから別の大きな地震が届くとき)、note ... 説明に足す文
+EXTRA = [("2026-06-02 07:12", "イタリア南部"), ("2026-07-17 23:48", "メキシコ"), ("2026-08-10 21:34", "コロンビア"),
+         # ベネズエラは M7.2 の約 33 秒後の M7.5。発生の約 25 分後に岩手県沖の地震(気象庁 M7.2)が起き、約 26 分後から大きく揺れる
+         ("2026-06-25 07:05", "ベネズエラ北部",
+          {"also": ["2026-06-25 07:04"], "scale_until": 1540,
+           "note": "発生の約 26 分後からの大きな揺れは、07:30 に起きた岩手県沖の地震(M7.2)です(波形と音の大きさは、その前までの揺れでそろえています)。"})]
 # 画面に出す震源の地名(問題の番号ごと)
 PLACES = {26: "カムチャツカ半島", 7: "アラスカ", 8: "フィリピン", 29: "ボルネオ島北部", 3: "インドネシア", 40: "南サンドウィッチ諸島付近"}
 
@@ -204,8 +210,8 @@ def cached_waveforms(no, t0, seconds, bands=None, rate=RATE):
   return wf
 
 # 画面に入れる波形: 最初の波の到着後(0〜AFTER 秒)の 99.5 % の大きさを 1 とし、1.5 倍で切って -127〜127 にする(-128 は欠測)
-def encode_wave(y, i0):
-  a = np.abs(y[i0:][np.isfinite(y[i0:])])
+def encode_wave(y, i0, i1=None):
+  a = np.abs(y[i0:i1][np.isfinite(y[i0:i1])])
   scale = float(np.percentile(a, 99.5)) if a.size else 0.0
   if scale <= 0:
     return None
@@ -216,8 +222,8 @@ def encode_wave(y, i0):
 
 # 音の波形: 最大(99.9 %)を 1 として μ-law で 8 ビットにする(小さな揺れもつぶれにくい)。欠測は 0
 MU = 255.0
-def encode_sound(y):
-  a = np.abs(y[np.isfinite(y)])
+def encode_sound(y, i1=None):
+  a = np.abs(y[:i1][np.isfinite(y[:i1])])
   scale = float(np.percentile(a, 99.9)) if a.size else 0.0
   if scale <= 0:
     return None
@@ -226,7 +232,13 @@ def encode_sound(y):
   return b64_int8(np.round(v * 127).astype(int))
 
 # no ... 問題の番号(クイズに無い地震は 100 から)、a ... world_quakes.arrivals の戻り値
-def event_data(no, a, place):
+# also ... 続けて起きて揺れが重なる地震(world_quakes.arrivals の戻り値)の並び。発生の差 dt [秒] と有珠山への通り道だけ持つ
+def also_data(a, b):
+  depth = max(float(b["深さ[km]"]), 0.0)
+  return {"M": b["M"], "usgs": b["震央地名"], "depth": round(depth, 1), "deg": round(b["deg"], 1), "km": round(b["dist_km"]),
+          "dt": round((b["日時"] - a["日時"]).total_seconds(), 1), "front": front_key(depth), "rays": usu_rays(depth, b["deg"])}
+
+def event_data(no, a, place, also=(), scale_until=None, note=""):
   depth = max(float(a["深さ[km]"]), 0.0)
   rays = usu_rays(depth, a["deg"])
   first = min(r["time"] for r in rays)
@@ -240,17 +252,19 @@ def event_data(no, a, place):
   t0 = a["日時"] - timedelta(seconds=BEFORE)
   wf = cached_waveforms(no, t0, seconds)
   i0 = int((BEFORE + first) * RATE)
-  waves = {b: {nm: encode_wave(d[nm], i0) for nm in sq.STATIONS} for b, d in wf.items()}
+  i1 = int((BEFORE + scale_until) * RATE) if scale_until else None
+  waves = {b: {nm: encode_wave(d[nm], i0, i1) for nm in sq.STATIONS} for b, d in wf.items()}
   s0 = max(first - SOUND_LEAD, 0.0)
   snd = cached_waveforms(no, a["日時"] + timedelta(seconds=s0), end - s0, {"S": SOUND_BAND}, SOUND_RATE)["S"]
-  sound = {"start": round(s0, 1), "rate": SOUND_RATE, "d": {nm: encode_sound(snd[nm]) for nm in sq.STATIONS}}
+  j1 = int((scale_until - s0) * SOUND_RATE) if scale_until else None
+  sound = {"start": round(s0, 1), "rate": SOUND_RATE, "d": {nm: encode_sound(snd[nm], j1) for nm in sq.STATIONS}}
   print(f"{no}: {a['日時']:%Y-%m-%d %H:%M:%S} {a['震央地名']} M{a['M']:g} {a['deg']:.1f}° "
         + " ".join(f"{r['name']} {r['time']:.0f}s" for r in rays), flush=True)
   return {"no": no, "place": place, "usgs": a["震央地名"], "M": a["M"], "depth": round(depth, 1),
           "origin": f"{a['日時']:%Y/%m/%d %H:%M}", "deg": round(a["deg"], 1), "km": round(a["dist_km"]),
           "first": first, "end": round(end, 1), "before": BEFORE, "rate": RATE,
           "band": "A" if depth > 300 else "L", "rays": rays, "front": front_key(depth), "waves": waves, "surface": surface,
-          "sound": sound, "sound_station": SOUND_STATION}
+          "sound": sound, "sound_station": SOUND_STATION, "also": [also_data(a, b) for b in also], "note": note}
 
 _fronts = {}
 def front_key(depth):
@@ -446,7 +460,12 @@ for (const f of Object.values(META.fronts)) {
 for (const e of META.events) {
   e.front = META.fronts[e.front];
   for (const r of e.rays) r.pts = dec16(r.xy);
+  for (const a of e.also) { a.front = META.fronts[a.front]; for (const r of a.rays) r.pts = dec16(r.xy); }
   e.decoded = {};
+}
+// 断面に描く震源: この地震と、続けて起きて揺れが重なる地震(also。dt 秒ずれて起きた。小さい星・うすい線)
+function sources() {
+  return [{ deg: ev.deg, depth: ev.depth, front: ev.front, rays: ev.rays, dt: 0, main: true }, ...ev.also];
 }
 // 通り道 pts(x, y の並び、刻み step 秒)の、時刻 tt の位置
 function at(pts, step, tt) {
@@ -492,8 +511,9 @@ function drawEarth() {
   g.clearRect(0, 0, W, H);
   const cx = W / 2, cy = H / 2 + 6, sc = (Math.min(W, H) / 2 - 30) / META.R;
   // 通り道の座標(震源の真上が +y、有珠山の向きが +x)を回し、有珠山を真上に、震源を左側に置く
-  const d = ev.deg * Math.PI / 180, cs = Math.cos(d), sn = Math.sin(d);
-  const Q = (x, y) => [cx + (x * cs - y * sn) * sc, cy - (x * sn + y * cs) * sc];
+  const rot = (deg) => { const d = deg * Math.PI / 180, cs = Math.cos(d), sn = Math.sin(d);
+    return (x, y) => [cx + (x * cs - y * sn) * sc, cy - (x * sn + y * cs) * sc]; };
+  const Q = rot(ev.deg);
   const disk = (r, c) => { g.beginPath(); g.arc(cx, cy, r * sc, 0, 2 * Math.PI); g.fillStyle = c; g.fill(); };
   disk(META.R, css("--mantle")); disk(META.cmb, css("--outer")); disk(META.icb, css("--inner"));
   g.strokeStyle = css("--line"); g.lineWidth = 1;
@@ -503,23 +523,26 @@ function drawEarth() {
   g.fillText("外核", cx + (META.cmb + META.icb) / 2 * sc, cy - 2); g.fillText("(液体の鉄)", cx + (META.cmb + META.icb) / 2 * sc, cy + 13);
   g.fillText("内核", cx, cy - 2); g.fillText("(固体の鉄)", cx, cy + 13);
   const P = css("--p"), S = css("--s");
+  const tNow = t;
   // 波面(震源と地球の中心を通る線の両側に描く)
-  const fr = ev.front, cmb2 = META.cmb * META.cmb;
+  const cmb2 = META.cmb * META.cmb;
+  for (const src of sources()) {   // 続けて起きた地震は dt 秒ずらし、うすく描く
+  const Q = rot(src.deg), t = tNow - src.dt, fr = src.front, fade = src.main ? 1 : 0.5;
   for (const ray of fr.rays) {
     const q = frontAt(ray, fr.step, t);
     if (!q) continue;
     const inCore = q[0] * q[0] + q[1] * q[1] < cmb2, faint = ray.fam >= 2;
     g.fillStyle = ray.fam % 2 === 0 || inCore ? P : S;
-    g.globalAlpha = faint ? 0.4 : 1;
+    g.globalAlpha = (faint ? 0.4 : 1) * fade;
     for (const sx of [1, -1]) { const [px, py] = Q(sx * q[0], q[1]); g.beginPath(); g.arc(px, py, faint ? 1.6 : 2.2, 0, 2 * Math.PI); g.fill(); }
   }
   g.globalAlpha = 1;
   // 有珠山への通り道
-  for (const r of ev.rays) {
+  for (const r of src.rays) {
     const n = r.pts.length / 2, c = r.p ? P : S;
-    g.strokeStyle = c; g.globalAlpha = (r.weak ? 0.45 : 1) * 0.25; g.lineWidth = 2; g.setLineDash([4, 4]);   // 回り込む弱い波は全体をうすく
+    g.strokeStyle = c; g.globalAlpha = (r.weak ? 0.45 : 1) * 0.25 * fade; g.lineWidth = 2; g.setLineDash([4, 4]);   // 回り込む弱い波は全体をうすく
     g.beginPath(); for (let i = 0; i < n; i++) g.lineTo(...Q(r.pts[2 * i], r.pts[2 * i + 1])); g.stroke();
-    g.setLineDash([]); g.globalAlpha = r.weak ? 0.45 : 1;
+    g.setLineDash([]); g.globalAlpha = (r.weak ? 0.45 : 1) * fade;
     if (t <= 0) { g.globalAlpha = 1; continue; }
     // 進んだところまでを太く。S波の仲間も、核の中は P波として進むので P波の色にする
     const end = Math.min(t, r.time), m = Math.floor(Math.min(end / 2.0, n - 1));
@@ -537,6 +560,7 @@ function drawEarth() {
     }
     g.globalAlpha = 1;
   }
+  }
   drawShadow(g, Q);
   drawSurface(g, Q);
   if ($("carry").checked) for (const r of ev.rays) if (!r.refl && !r.weak) carryWave(g, Q, r);
@@ -544,15 +568,15 @@ function drawEarth() {
   const [ex, ey] = Q(0, META.R - ev.depth), [lx, ly] = Q(0, META.R * 1.06);
   star(g, ex, ey, 9, "#d32f2f");
   g.fillStyle = css("--ink"); g.font = "bold 13px sans-serif";
-  const name = `震源(${ev.place})`, tw = g.measureText(name).width;
+  const name = `震源(${ev.place}${ev.also.length ? " " + [...ev.also.map((a) => "M" + a.M), "M" + ev.M].join("・") : ""})`, tw = g.measureText(name).width;
   let tx = lx < cx - 20 ? lx - tw : lx > cx + 20 ? lx : lx - tw / 2;
   tx = Math.max(4, Math.min(W - 4 - tw, tx));   // 枠からはみ出さない
   g.textAlign = "left";
   g.fillText(name, tx, ly + (ly > cy ? 14 : -4));
   const ux = cx, uy = cy - META.R * sc;
-  const arrived = ev.rays.filter((r) => t >= r.time && !r.weak);   // 弱い波では輪を出さない
+  const arrived = sources().flatMap((s) => s.rays.filter((r) => t >= r.time + s.dt && !r.weak).map((r) => r.time + s.dt));   // 弱い波では輪を出さない
   if (arrived.length) {
-    const age = t - Math.max(...arrived.map((r) => r.time));
+    const age = t - Math.max(...arrived);
     if (age < 30) { g.strokeStyle = css("--ink"); g.globalAlpha = 1 - age / 30; g.lineWidth = 2;
       g.beginPath(); g.arc(ux, uy, 8 + age * 0.8, 0, 2 * Math.PI); g.stroke(); g.globalAlpha = 1; }
   }
@@ -686,6 +710,13 @@ function drawWaves() {
     g.fillText(label(r), Math.min(X(r.time) + 3, W - right - g.measureText(label(r)).width), 6 + row * (j + 1));
     g.globalAlpha = 1;
   });
+  // 続けて起きた地震(also)の波の線: 同じ名前の波の段から、うすい点線で(名前は書かない)
+  for (const a of ev.also) for (const r of a.rays) {
+    const j = ev.rays.findIndex((m) => m.name === r.name), tt = r.time + a.dt;
+    if (j < 0 || t < tt || tt < t0) continue;
+    g.strokeStyle = r.p ? css("--p") : css("--s"); g.lineWidth = 1.2; g.setLineDash([2, 3]); g.globalAlpha = 0.5;
+    g.beginPath(); g.moveTo(X(tt), 6 + row * (j + 1) - row + 2); g.lineTo(X(tt), H - bottom); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  }
   // 波形(今の時刻まで)
   const rate = ev.rate, i0 = Math.round((t0 + ev.before) * rate);
   const now = Math.min(t, t1);
@@ -832,7 +863,9 @@ function pick(no) {
   t = 0; $("seek").max = ev.end;
   const firstRay = ev.rays.filter((r) => !r.weak).reduce((a, b) => (a.time < b.time ? a : b));
   $("info").textContent = `${ev.origin}(日本時間) ${ev.place} M${ev.M} 深さ ${Math.round(ev.depth)} km ・ 有珠山から ${Math.round(ev.deg)}°(${ev.km.toLocaleString()} km)` +
-    ` ・ 最初に届く波: ${firstRay.label}(発生の ${mmss(firstRay.time)} 後)`;
+    ` ・ 最初に届く波: ${firstRay.label}(発生の ${mmss(firstRay.time)} 後)` +
+    ev.also.map((a) => ` ・ その ${Math.abs(Math.round(a.dt))} 秒${a.dt < 0 ? "前" : "後"}に、近くで M${a.M} も起き(${a.deg.toFixed(1)}°)、揺れが重なります。` +
+      `断面のうすい波と、波形のうすい点線がその地震です`).join("") + (ev.note ? " ・ " + ev.note : "");
   // 記録の無い拠点の音は選べない(選んでいた拠点に記録が無ければ、記録のある最初の拠点にする)
   //   選んだ拠点(prefStation)は覚えておき、記録のある地震ではその拠点にもどす
   for (const b of $("sstations").querySelectorAll("button")) b.disabled = !ev.sound.d[b.dataset.key];
@@ -904,7 +937,10 @@ def main():
   events = [event_data(int(r["問題"]), find_quake(datetime.strptime(r["基準の時刻"], "%Y-%m-%d %H:%M:%S"), center),
                        PLACES.get(int(r["問題"]), "")) for r in rows]
   if not args.quiz:
-    events += [event_data(100 + i, find_extra(when, center), place) for i, (when, place) in enumerate(EXTRA)]
+    for i, x in enumerate(EXTRA):
+      opt = x[2] if len(x) > 2 else {}
+      events.append(event_data(100 + i, find_extra(x[0], center), x[1], [find_extra(w, center) for w in opt.get("also", [])],
+                               opt.get("scale_until"), opt.get("note", "")))
   out = Path(args.output) if args.output else OUTPUT
   size = write_page(out, events)
   print(f"{out} {size / 1e6:.1f} MB")
