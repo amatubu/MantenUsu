@@ -986,6 +986,8 @@ async function load() {
       for (const st of D.stations) if (s.delay[st.id] != null) D.hits.push([tb + s.delay[st.id], st, "snd"]);
     }
   }
+  // 場面が終わったあとに届く波(海外の地震の S波など、場面では見せないもの)は鳴らさない
+  D.hits = D.hits.filter(h => D.events.some(ev => h[0] >= ev.w0 && h[0] <= ev.w1));
   D.hits.sort((a, b) => a[0] - b[0]);
   resize();
   showInfo(true);
