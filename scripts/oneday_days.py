@@ -51,6 +51,7 @@ DRAFT_LOG_AMP = -1.6              # 下書きで波形を確かめる気象庁�
 WORLD_FIND_M = 6.0                # 候補の日の点数に入れる海外の地震の大きさの下限
 FIREWORKS = ("20:45:00", "21:05:00")
 FIREWORKS_SEASON = ((4, 28), (10, 31))
+NEAR_WORLD_BAND = (0.5, 2.0)      # 30 度までの海外の地震を見る帯域(フィルタ A。shake_oneday.WORLD_NEAR と同じ)
 RATE = 50                         # shake_day の波形の間引き [Hz]
 ANSWER_RATIO = 5.0                # 揺れがふだんの何倍以上なら答えの下書きに入れるか(これより小さく 3 倍以上なら「確かめること」に出す)
 WEAK_RATIO = 3.0
@@ -351,6 +352,39 @@ def filtered(wf, band):
   return out
 
 # 3 拠点以上で、1〜10 Hz の 1 秒ごとの揺れが、まわり 10 分の中央値の thr 倍をこえた所: [(始まり, 終わり, {拠点: 倍率})]
+# 揺れが見えなくなる時刻。1 秒ごとの揺れ(RMS)を拠点ごとに地震の前 60 秒のふだんの揺れで割り、拠点の中央値が
+# いちばん大きい所のあと、QUIET_SEC 秒続けて END_RATIO 倍より小さくなった所を終わりにする(limit までに無ければ limit)。
+# 7/08 の答えの一覧の終わり(人が決めたもの)と 10 秒ほどの差でそろう(2026-12-09)
+END_RATIO = 2.0
+QUIET_SEC = 10
+
+def event_end(wf, stations, w0, w1, band, limit):
+  import shake_oneday as so
+  i0, i1 = int(w0 * RATE), int(max(limit, w1) * RATE)
+  rat = []
+  for nm in stations:
+    a = max(i0 - 90 * RATE, 0)
+    x = wf[nm][a:min(i1 + 30 * RATE, len(wf[nm]))]
+    if not np.isfinite(x).any():
+      continue
+    y = so.bandpass(np.where(np.isfinite(x), x, 0.0), band)
+    y[~np.isfinite(x)] = np.nan
+    n = len(y) // RATE
+    r = np.sqrt(np.nanmean(y[:n * RATE].reshape(n, RATE) ** 2, axis=1))
+    k = (i0 - a) // RATE
+    bg = np.nanmedian(r[max(k - 60, 0):k]) if k > 5 else np.nan
+    if np.isfinite(bg) and bg > 0:
+      rat.append(r[k:k + (i1 - i0) // RATE] / bg)
+  if not rat:
+    return w1
+  m = np.nanmedian(np.vstack([v[:min(map(len, rat))] for v in rat]), axis=0)
+  peak = int(np.nanargmax(m))
+  low = m < END_RATIO
+  for j in range(peak, len(m) - QUIET_SEC):
+    if low[j:j + QUIET_SEC].all():
+      return w0 + j
+  return limit
+
 def detections(Y, thr=6.0):
   from scipy import ndimage
   rat = {}
@@ -381,6 +415,7 @@ def draft(day, look=False):
   stations = list(wf)
   Y = filtered(wf, (0.5, 10.0))
   L = filtered(wf, (0.05, 0.5))
+  A = filtered(wf, NEAR_WORLD_BAND)
   sec = lambda t: (t - day).total_seconds()
   events, checks, weak = [], [], []
   missing = [station_names.full(k) for k, x in wf.items() if np.isfinite(x).mean() < 0.5]
@@ -405,7 +440,9 @@ def draft(day, look=False):
       prev["text"] += f"と、その約 {p - prev['start']:.0f} 秒後の {q['震央地名']} M{q['M']:g}"
       continue
     w1 = min(s + 60 * (1 + max(0.0, q["M"] - 3.0) ** 2), 86400.0)
-    end = so.visible_end(wf, stations, p - 10, w1, (0.5, 10.0)) or s + 20
+    # 次の(大きさの近い)気象庁の地震の P波の前までで探す
+    nxt = [sec(o["p_time"]) for o in qs if s < sec(o["p_time"]) and o["log_amp"] >= q["log_amp"] - 1.0]
+    end = event_end(wf, stations, p, w1, (0.5, 10.0), min(nxt + [s + 2 * (w1 - s), 86400.0]) - 5)
     end = max(end, s + 10)
     depth = f"深さ {q['深さ[km]']:.0f} km、" if q["深さ[km]"] >= 1 else ""
     events.append({"kind": "少し遠い地震" if q["dist_km"] < NEAR_KM else "遠くの地震", "start": p, "end": end,
@@ -420,29 +457,40 @@ def draft(day, look=False):
     checks.append(f"USGS の地震の一覧を取得できませんでした({e})。海外の地震は入っていません")
   for q in world:
     deg = kilometers2degrees(gps2dist_azimuth(CENTER[0], CENTER[1], q["緯度"], q["経度"])[0] / 1000)
-    if deg < 15:
-      continue                                   # 近い所は気象庁の震源リストのほう
-    p, _ = so.world_phases(round(deg, 2), round(q["深さ[km]"]))
+    # 近い所(千島列島・カムチャツカなど)は、気象庁の震源リストに無ければここで入れる。30 度までは、1日のページと同じ
+    # NEAR_WORLD_BAND(A。脈動にも Bamba の高い揺れにも埋もれにくい)で見る
+    near = deg <= 30
+    p, ps = so.world_phases(round(deg, 2), round(q["深さ[km]"]))
     if not np.isfinite(p):
       continue
     tp = sec(q["日時"]) + p
     if not 0 <= tp < 86400:
       continue
-    r, per = band_ratio(L, tp - 10, tp + 600, pre=600)
+    band = NEAR_WORLD_BAND if near else (0.05, 0.5)
+    bname = f"{band[0]:g}〜{band[1]:g} Hz"
+    if near:
+      ts = sec(q["日時"]) + ps if np.isfinite(ps) else tp + 60
+      r, per = band_ratio(A, tp - 3, ts + 30)
+    else:
+      r, per = band_ratio(L, tp - 10, tp + 600, pre=600)
     if r < WEAK_RATIO:
       continue
     if r < ANSWER_RATIO:
-      weak.append(f"{hms(tp)} 海外 {q['震央地名']} M{q['M']:g}(地球の中心から見て {deg:.0f} 度、0.05〜0.5 Hz)ふだんの {r:.1f} 倍")
+      weak.append(f"{hms(tp)} 海外 {q['震央地名']} M{q['M']:g}(地球の中心から見て {deg:.0f} 度、{bname})ふだんの {r:.1f} 倍")
       continue
     # 次の地震(気象庁)の P波が届く前で止める(その揺れまで続きとみないように)
     stop = min([e["start"] - 5 for e in events if e["start"] > tp + 30] + [tp + 3600, 86400])
-    end = so.visible_end(wf, stations, tp - 10, stop, (0.05, 0.5)) or min(tp + 120, stop)
+    if near:                                   # 近い所は気象庁の地震と同じ長さまでで探す(雑音で長くならないように)
+      w1 = ts + 60 * (1 + max(0.0, q["M"] - 3.0) ** 2)
+      end = event_end(wf, stations, tp, w1, band, min(w1, stop))
+    else:
+      end = event_end(wf, stations, tp - 10, min(tp + 300, stop), band, stop)
     shadow = "。有珠山は P波の影(まっすぐの P波は届かない。核を通る P波や PP波から揺れ始める)" if 100 <= deg <= 140 else ""
-    events.append({"kind": so.WORLD_KIND, "start": tp, "end": max(end, tp + 30),
+    events.append({"kind": so.WORLD_KIND, "start": tp, "end": max(end, tp + 30), "band": band if near else None,
                    "text": f"{q['震央地名']} M{q['M']:g}(深さ {q['深さ[km]']:.0f} km、震央距離 約 {round(deg * 111.19, -2):.0f} km)",
                    "vis": visibility(r),
                    "why": f"USGS 発生 {q['日時']:%H:%M:%S}、地球の中心から見て {deg:.0f} 度、最初の P(Pdiff を除く) {hms(tp)}、"
-                          f"0.05〜0.5 Hz で {r:.0f} 倍{shadow}。名前は日本語に直す(例: カムチャツカ半島東方沖)"})
+                          f"{bname} で {r:.0f} 倍{shadow}。名前は日本語に直す(例: カムチャツカ半島東方沖)"})
   # 有珠山の地震・発破
   Yusu = filtered({k: wf[k] for k in stations}, (1.0, 20.0))
   hypos = so.usu_hypocenters()
@@ -529,7 +577,7 @@ def plot_events(day, wf, events, others, folder):
   plt.rcParams["font.family"] = ["Hiragino Sans", "Yu Gothic", "Meiryo", "sans-serif"]
   for old in folder.glob("*.png"):
     old.unlink()
-  items = [(f"{i + 1:02d}_{e['kind']}", e["start"], e["end"], so.KINDS.get(e["kind"], so.OTHER_KIND)["band"], e["text"])
+  items = [(f"{i + 1:02d}_{e['kind']}", e["start"], e["end"], e.get("band") or so.KINDS.get(e["kind"], so.OTHER_KIND)["band"], e["text"])
            for i, e in enumerate(events)]
   items += [(f"確かめる_{hms(a).replace(':', '')}", a, b, (1.0, 10.0), "3 拠点以上で大きくなった揺れ") for a, b, _ in others]
   for name, a, b, band, text in items:
