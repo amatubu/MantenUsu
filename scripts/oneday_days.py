@@ -565,6 +565,11 @@ def draft(day, look=False):
   print("\n".join(lines))
   print(f"図 {figs} 枚")
 
+# 目盛りの値: top 以下でいちばん大きい 1・2・5 × 10^n
+def nice_tick(top):
+  e = 10 ** np.floor(np.log10(top))
+  return next(m * e for m in (5, 2, 1) if m * e <= top)
+
 def plot_events(day, wf, events, others, folder):
   import matplotlib
   matplotlib.use("Agg")
@@ -586,16 +591,23 @@ def plot_events(day, wf, events, others, folder):
     t0, t1 = max(0.0, a - pad), min(86400.0, b + pad)
     fig, axes = plt.subplots(len(wf), 1, figsize=(11, 6), sharex=True)
     ys = {nm: so.event_waves_raw(wf, nm, t0, t1, tuple(band)) for nm in wf}
-    top = max((np.nanmax(np.abs(y)) for y in ys.values() if len(y)), default=1.0) or 1.0
+    ys = {nm: y / 1000 for nm, y in ys.items()}          # nm/s → µm/s
+    top = max((np.nanmax(np.abs(y)) for y in ys.values() if len(y) and np.isfinite(y).any()), default=1.0) or 1.0
+    tick = nice_tick(top)
     for ax, (nm, y) in zip(axes, ys.items()):
       tt = t0 + np.arange(len(y)) / RATE
       ax.plot((tt - a) / 60 if b - a > 600 else tt - a, y, lw=0.5, color="#1f5f99")
       ax.set_ylim(-top, top)
-      ax.set_yticks([])
-      ax.set_ylabel(station_names.full(nm), rotation=0, ha="right", va="center", fontsize=9)
+      ax.set_yticks([-tick, 0, tick])
+      ax.tick_params(axis="y", labelsize=7)
+      ax.yaxis.set_label_position("right")
+      ax.set_ylabel(station_names.full(nm), rotation=0, ha="left", va="center", fontsize=9)
+      peak = np.nanmax(np.abs(y)) if len(y) and np.isfinite(y).any() else np.nan
+      ax.text(0.005, 0.95, f"最大 {peak:.3g} µm/s({peak / 1e4:.2g} cm/s)" if np.isfinite(peak) and peak > 0 else "記録なし",
+              transform=ax.transAxes, va="top", fontsize=7, color="#444")
       for x in (0, (b - a) / 60 if b - a > 600 else b - a):
         ax.axvline(x, color="#c62828", lw=0.8, ls="--")
-    axes[0].set_title(f"{day:%Y-%m-%d} {name}  {hms(a)}〜{hms(b)}  {text}\n{band[0]:g}〜{band[1]:g} Hz の上下動(4 拠点で同じ倍率)、赤い点線が下書きの始まり・終わり",
+    axes[0].set_title(f"{day:%Y-%m-%d} {name}  {hms(a)}〜{hms(b)}  {text}\n{band[0]:g}〜{band[1]:g} Hz の上下動(縦軸は µm/s、4 拠点で同じ倍率。1 µm/s = 0.0001 cm/s)、赤い点線が下書きの始まり・終わり",
                       fontsize=9)
     axes[-1].set_xlabel("始まりからの分" if b - a > 600 else "始まりからの秒")
     fig.tight_layout()
