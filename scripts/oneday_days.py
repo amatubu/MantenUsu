@@ -493,6 +493,7 @@ def draft(day, look=False):
                           f"{bname} で {r:.0f} 倍{shadow}。名前は日本語に直す(例: カムチャツカ半島東方沖)"})
   # 有珠山の地震・発破
   Yusu = filtered({k: wf[k] for k in stations}, (1.0, 20.0))
+  Yb = filtered({k: wf[k] for k in stations}, (2.0, 10.0))
   hypos = so.usu_hypocenters()
   for h in hypos.values():
     if h["origin"].date() != day.date():
@@ -510,15 +511,13 @@ def draft(day, look=False):
     if t.date() != day.date():
       continue
     if judge == "地震":
-      r, per = band_ratio(Yusu, sec(t), sec(t) + 12)
-      if r >= ANSWER_RATIO:
-        events.append({"kind": "有珠山の地震", "start": sec(t), "end": sec(t) + 12, "vis": visibility(r),
-                       "text": "有珠山の地震(パターンマッチングで見つけたもの)",
-                       "why": f"ひな形 {key}(判定: 地震)。1〜20 Hz で揺れ {r:.0f} 倍。見え方を確かめる"})
-      else:
-        top = max(per, key=lambda k: per[k] if np.isfinite(per[k]) else -1) if per else ""
-        checks.append(f"{t:%H:%M:%S} 有珠山の地震(判定: 地震、ひな形 {key})。満点の 4 拠点では弱い(1〜20 Hz で {r:.1f} 倍、"
-                      f"いちばん大きい {station_names.full(top)} {per.get(top, np.nan):.1f} 倍)ので答えに入れていない。図で見えれば足す")
+      # 判定で地震としたものは、満点の拠点で弱くても答えに入れる(1 拠点だけで見えることが多い。フィルタ B で見やすい)
+      r, per = band_ratio(Yb, sec(t), sec(t) + 12)
+      top = max(per, key=lambda k: per[k] if np.isfinite(per[k]) else -1) if per else ""
+      events.append({"kind": "有珠山の地震", "start": sec(t), "end": sec(t) + 12, "vis": visibility(r),
+                     "text": "有珠山の地震(パターンマッチングで見つけたもの)",
+                     "why": f"ひな形 {key}(判定: 地震)。フィルタ B(2〜10 Hz)で揺れ {r:.0f} 倍、いちばん大きい "
+                            f"{station_names.full(top)} {per.get(top, np.nan):.0f} 倍。見え方を確かめる"})
     else:
       checks.append(f"{t:%H:%M:%S} パターンマッチングの検出(ひな形 {key})。判定がまだか判別困難なので答えに入れていない。図で地震と分かれば足す")
   # 花火
