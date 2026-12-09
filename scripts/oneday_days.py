@@ -152,7 +152,7 @@ def usgs_quakes(days):
 
 # --- 有珠山の地震(パターンマッチングの検出の判定) ---
 
-NOT_USU = ("発破", "有珠山付近ではない", "-")   # 判定にこれを含む検出は、有珠山の地震に数えない
+NOT_USU = ("有珠山付近ではない", "-")   # 判定にこれを含む検出は、有珠山の地震に数えない(「発破」を含むものは発破に数える)
 
 def detection_judges():
   # 判定を書き込んだ xlsx から、(始め, 終わり, 判定) の並び。判定が空のものは入れない。
@@ -191,8 +191,8 @@ def so_template_dir():
   return so.TEMPLATE_DIR
 
 def usu_detections(hypos, dets, judges):
-  # 検出を (時刻, ひな形, 判定) にする。判定は 地震・未確認(判定がまだ・判別困難)。
-  # 震源リストの地震・発破と同じもの(10 秒以内)、判定が発破・有珠山付近ではないものは除く。続けて同じ地震を拾ったものは 1 つにする
+  # 検出を (時刻, ひな形, 判定) にする。判定は 地震・発破(「発破?」も)・未確認(判定がまだ・判別困難)。
+  # 震源リストの地震・発破と同じもの(10 秒以内)、判定が有珠山付近ではないものは除く。続けて同じ地震を拾ったものは 1 つにする
   listed = [h["origin"] for h in hypos.values()]
   out = []
   for t, key in dets:
@@ -203,7 +203,7 @@ def usu_detections(hypos, dets, judges):
       continue
     if out and (t - out[-1][0]).total_seconds() <= 10:
       continue
-    out.append((t, key, "地震" if judge == "地震" else "未確認"))
+    out.append((t, key, "地震" if judge == "地震" else "発破" if "発破" in judge else "未確認"))
   return out
 
 # --- 候補の日を探す ---
@@ -268,8 +268,9 @@ def find(first, last, fetch, top, new=False):
         abroad.append((q, deg))
     usu = [h for h in hypos.values() if h["origin"].date() == day.date() and not h["blast"]]
     usu_det = [t for t, _, j in dets if t.date() == day.date() and j == "地震"]
-    usu_maybe = [t for t, _, j in dets if t.date() == day.date() and j != "地震"]
+    usu_maybe = [t for t, _, j in dets if t.date() == day.date() and j == "未確認"]
     blasts = [h for h in hypos.values() if h["origin"].date() == day.date() and h["blast"]]
+    blasts += [t for t, _, j in dets if t.date() == day.date() and j == "発破"]
     fire = fw.get(f"{day:%Y-%m-%d}", "") if in_season(day) else ""
     f0, f1 = day + timedelta(hours=20, minutes=44), day + timedelta(hours=21, minutes=6)   # 花火の間(前後 1 分の余裕)
     overlap = [q for q in qs if q["log_amp"] >= -1.0 and f0 <= q["p_time"] <= f1] if fire else []
@@ -518,6 +519,11 @@ def draft(day, look=False):
                      "text": "有珠山の地震(パターンマッチングで見つけたもの)",
                      "why": f"ひな形 {key}(判定: 地震)。フィルタ B(2〜10 Hz)で揺れ {r:.0f} 倍、いちばん大きい "
                             f"{station_names.full(top)} {per.get(top, np.nan):.0f} 倍。見え方を確かめる"})
+    elif judge == "発破":
+      r, _ = band_ratio(Y, sec(t), sec(t) + 30)
+      events.append({"kind": "発破", "start": sec(t), "end": sec(t) + 40, "vis": visibility(r),
+                     "text": "有珠山の山頂から約 2.5 km の採石場の発破(岩を切り出すための爆破)",
+                     "why": f"パターンマッチングの検出(ひな形 {key}、判定に「発破」)。震源リストには無いので、発破か確かめる"})
     else:
       checks.append(f"{t:%H:%M:%S} パターンマッチングの検出(ひな形 {key})。判定がまだか判別困難なので答えに入れていない。図で地震と分かれば足す")
   # 花火
