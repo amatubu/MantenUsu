@@ -3,6 +3,8 @@ from datetime import datetime, timedelta
 import csv
 import json
 import re
+import shutil
+import subprocess
 
 import numpy as np
 import obspy
@@ -233,3 +235,49 @@ def test_page_has_haptics(tmp_path):
   assert "__HAPTIC_JS__" not in text and "function hapticPlay(" in text and 'id="feelOne"' in text
   meta = json.loads(re.search(r'id="meta">(.*?)</script>', text, re.S).group(1))
   assert meta["haptic"] == haptic_page.HAPTIC
+
+
+def test_page_has_vibration_speaker(tmp_path, stations):
+  # 振動スピーカー(TODO 60)の鳴らし方の設定(2〜30 Hz のフィルタ・速さ・ずらす幅)と、ボタンの置き場所
+  st = obspy.Stream([make_trace(np.arange(40 * 250) % 7 * 5.96, "Hokudai", T0 - timedelta(seconds=10))])
+  th = {"no": 1, "title": "比べる", "text": "", "look": "", "ref": "発生時刻", "show": (-5.0, 20.0),
+        "align_p": False, "first": "Hokudai", "common": False, "filter": "", "speeds": [40], "paper": [""], "pick": True,
+        "rows": [{"label": "地震", "kind": "有珠山の地震", "t": T0, "station": "", "second": ""}]}
+  info, waves = sc.theme_data(th, fake_loader(st)[0], {}, stations)
+  path = tmp_path / "compare.html"
+  sc.write_page(path, [(info, waves)])
+  text = path.read_text(encoding="utf-8")
+  meta = json.loads(re.search(r'id="meta">(.*?)</script>', text, re.S).group(1))
+  assert meta["vib"]["band"] == [2.0, 30.0] and list(meta["vib"]["sections"]) == ["250"]
+  assert [(m["speed"], m["add"]) for m in meta["vib"]["modes"]] == [(4, 0.0), (2, 20.0)]
+  assert 'id="vibSeg"' in text and "function freqShift(" in text
+
+
+# node で JavaScript を動かせるか(古い Intel 用の node は Apple Silicon の Mac では動かない)
+def node_works():
+  if shutil.which("node") is None:
+    return False
+  try:
+    return subprocess.run(["node", "-e", "1"], capture_output=True).returncode == 0
+  except OSError:
+    return False
+
+
+@pytest.mark.skipif(not node_works(), reason="node が動かない")
+def test_freq_shift_matches_speaker_test(tmp_path):
+  # ページの freqShift(FFT で解析信号)は、speaker_test.freq_shift(scipy の hilbert)と同じ結果になる
+  import speaker_test
+  path = tmp_path / "compare.html"
+  sc.write_page(path, [])
+  text = path.read_text(encoding="utf-8")
+  js = "\n".join(re.search(rf"^function {name}\(.*?^}}", text, re.S | re.M).group(0) for name in ("fft", "freqShift"))
+  rate = 125
+  t = np.arange(1000) / rate
+  x = np.sin(2 * np.pi * 6 * t) * np.exp(-((t - 4) / 1.5) ** 2) + 0.3 * np.sin(2 * np.pi * 13 * t)
+  script = tmp_path / "run.js"
+  script.write_text(js + f"\nconsole.log(JSON.stringify(Array.from(freqShift(Float64Array.from({json.dumps(x.tolist())}), 10, {rate}))));",
+                    encoding="utf-8")
+  out = np.array(json.loads(subprocess.run(["node", str(script)], capture_output=True, text=True, check=True).stdout))
+  want = speaker_test.freq_shift(x, 10, rate)
+  # hilbert は長さのままの FFT、ページは 2 の累乗に 0 を足した FFT なので、両端だけ少し違う
+  assert np.abs(out - want)[100:-100].max() < 0.02

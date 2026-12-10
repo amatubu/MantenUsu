@@ -51,6 +51,11 @@ GROUP_TITLES = {"wave": "波形の形や S-P 時間で見分ける", "freq": "�
 SPEC_MIN = 0.05          # スペクトルの下の端 [Hz]
 SPEC_BINS = 120          # スペクトルの帯の数(対数の間隔)
 AMP_MODES = ("段ごと", "共通", "基準に合わせる")   # 基準に合わせる ... 「振幅の基準」の時間で決める(その列が要る)
+# 振動スピーカー(TODO 60。speaker_test.py で試した): 2〜30 Hz の揺れを、速めて(高さも同じ倍率で上がる)、さらに高さを add Hz ずらして
+#   体で感じやすい 20〜80 Hz に持ち上げる。(ボタンの名前, 速さの倍率, 鳴らすときに上がる幅 [Hz])
+#   ×4 ... 揺れの本当の高さの比が残る(地震と発破の違い)、×2 +20 Hz ... もとの時間に近い揺れの雰囲気(P波から S波まで)
+VIB_BAND = (2.0, 30.0)
+VIB_MODES = [("振動 ×4", 4, 0.0), ("振動 ×2 +20 Hz", 2, 20.0)]
 
 
 def parse_time(text):
@@ -240,6 +245,8 @@ def write_page(path, themes):
     "groupTitles": GROUP_TITLES,
     "haptic": haptic_page.HAPTIC,
     "audio": {"sections": {str(rate): {"base": sq.audio_sections(rate, False), "far": sq.audio_sections(rate, True)} for rate in rates}},
+    "vib": {"band": list(VIB_BAND), "modes": [{"label": label, "speed": sp, "add": add} for label, sp, add in VIB_MODES],
+            "sections": {str(rate): filter_sections(VIB_BAND, rate) for rate in rates}},
   }
   # テーマの波形の間に小さなスクリプトを置き、読み込めたテーマの数を「読み込み中」の表示に出す(回線が遅いと何も出ないため)
   blocks = "\n".join("".join(f'<script type="application/json" id="w{info["no"]}_{k}">{script_json(data)}</script>\n'
@@ -316,8 +323,9 @@ header button:disabled { color: var(--line); cursor: default; }
 .listen.alt { color: var(--accent); background: none; box-shadow: inset 0 0 0 1.5px var(--accent); }
 #feelMeter { flex: 1; min-width: 60px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 #feelMeter div { width: 0; height: 100%; background: var(--accent); }
-#speedSeg, #loudSeg { flex: 0 0 auto; }
-#speedSeg button, #loudSeg button { flex: 0 0 auto; padding: 0 10px; }
+#speedSeg, #loudSeg, #vibSeg { flex: 0 0 auto; }
+#speedSeg button, #loudSeg button, #vibSeg button { flex: 0 0 auto; padding: 0 10px; }
+#vibRow .note { font-size: 13px; color: var(--muted); }
 .look { padding: 8px 10px; border-radius: 8px; background: var(--panel); }
 .look b { color: var(--accent); }
 __LOADING_CSS__
@@ -374,6 +382,10 @@ __LOADING_CSS__
         <button id="loudEach" type="button">それぞれ最大</button><button id="loudReal" type="button">本当の大きさの比</button>
       </div>
     </div>
+    <div class="listenRow" id="vibRow">
+      <span class="note">振動スピーカー</span>
+      <div class="seg" id="vibSeg" role="group" aria-label="振動スピーカー"></div>
+    </div>
     <p id="text"></p>
     <p class="look" id="look"></p>
     <p class="note" id="more"></p>
@@ -388,7 +400,7 @@ const MIN_SPAN_SECONDS = 0.1;
 const STORE = "manten-compare-v1";
 const $ = id => document.getElementById(id);
 const canvas = $("wave"), ctx = canvas.getContext("2d");
-const S = { idx: -1, data: null, filter: "", common: false, real: false, station: "", sel: 0, speed: 0, mode: "wave",
+const S = { idx: -1, data: null, filter: "", common: false, real: false, station: "", sel: 0, speed: 0, vib: -1, mode: "wave",
             v0: 0, span: 1, dpr: 1, token: 0, listY: 0 };
 let colors = {}, drawQueued = false;
 __COMMON_JS__
@@ -682,11 +694,57 @@ function soundSamples(k, speed) {
   mean /= n;
   for (let i = 0; i < n; i++) x[i] = (tr.v[i] - mean) * tr.step;
   for (const [a, b] of tr.gaps) x.fill(0, a, b);
-  zeroPhase(x, META.audio.sections[String(th.rate)][row.far ? "far" : "base"]);
+  const vib = vibMode();
+  // 振動スピーカーでは、遠い地震の低域通過(耳で聴く音のため)をかけず、2〜30 Hz だけにする
+  zeroPhase(x, META.audio.sections[String(th.rate)][row.far && !vib ? "far" : "base"]);
+  if (vib) zeroPhase(x, META.vib.sections[String(th.rate)]);
   if (S.filter) zeroPhase(x, META.filters.find(f => f.key === S.filter).sections[String(th.rate)]);
   // 「名前に合わせる」のときは、その時間だけを音にする(ほかの大きな揺れに合わせて小さくなり、聞こえなくなるのを防ぐ)
   const [a, b] = soundRange(th);
-  return resampleForSound(x.subarray(a, b), th.rate * speed);
+  let y = x.subarray(a, b);
+  if (vib && vib.add) y = freqShift(y, vib.add / vib.speed, th.rate);     // 速めると高さも倍になるので、もとの波形では add ÷ 倍率 だけ上げる
+  return resampleForSound(y, th.rate * speed);
+}
+// --- 振動スピーカー(TODO 60) ---
+// 選んでいる振動スピーカーの鳴らし方({label, speed, add})。耳で聴く音なら null
+function vibMode() { return S.vib >= 0 ? META.vib.modes[S.vib] : null; }
+// 今の速さの倍率(振動スピーカーなら、その鳴らし方の倍率)
+function soundSpeed() { const v = vibMode(); return v ? v.speed : S.speed; }
+// 複素数の FFT(その場で。長さは 2 の累乗。inverse なら逆変換で、1/n はかけない)
+function fft(re, im, inverse) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (inverse ? 2 : -2) * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang), half = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let cr = 1, ci = 0;
+      for (let k = 0; k < half; k++) {
+        const a = i + k, b = a + half, tr = re[b] * cr - im[b] * ci, ti = re[b] * ci + im[b] * cr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+        const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+      }
+    }
+  }
+}
+// 波形の周波数を、時間を変えずに shift Hz だけ上げる(解析信号に exp(i2πft) を掛けた実部。speaker_test.freq_shift と同じ)
+function freqShift(x, shift, rate) {
+  const m = x.length;
+  let n = 1;
+  while (n < m) n <<= 1;
+  const re = new Float64Array(n), im = new Float64Array(n);
+  re.set(x);
+  fft(re, im, false);
+  for (let i = 1; i < n / 2; i++) { re[i] *= 2; im[i] *= 2; }     // 正の周波数を 2 倍、負の周波数を 0 にすると解析信号
+  re.fill(0, n / 2 + 1); im.fill(0, n / 2 + 1);
+  fft(re, im, true);
+  const y = new Float64Array(m), w = 2 * Math.PI * shift / rate;
+  for (let i = 0; i < m; i++) y[i] = (re[i] * Math.cos(w * i) - im[i] * Math.sin(w * i)) / n;
+  return y;
 }
 // 音にする範囲 [始まり, 終わり](サンプルの番号)
 function soundRange(th) {
@@ -708,9 +766,9 @@ function makeSound(k, speed) {
   return wavBlob(finishSound(s.y, s.rate, peak > 0 ? 0.9 / peak : 0), s.rate);
 }
 async function startRow(k) {
-  const blob = makeSound(k, S.speed);
+  const blob = makeSound(k, soundSpeed());
   if (!blob) { if (AUD.queue.length) startRow(AUD.queue.shift()); else stopAudio(); return; }
-  AUD.theme = S.idx; AUD.row = k; AUD.speed = S.speed; AUD.key = S.filter;
+  AUD.theme = S.idx; AUD.row = k; AUD.speed = soundSpeed(); AUD.key = S.filter;
   AUD.off = soundRange(theme())[0];
   S.sel = k;
   const play = audioPlay(AUD, blob, requestDraw);     // 再生は押したその場で始める(iPhone で鳴らすため)
@@ -828,7 +886,8 @@ function updateListenButtons() {
   $("listenAll").textContent = playing() && AUD.all === true ? "■ 止める" : "▶ 上から順に聴く";
   $("listenAll").hidden = th.rows.length < 2;
   updateFeelButton();
-  for (const b of $("speedSeg").children) b.setAttribute("aria-pressed", Number(b.dataset.speed) === S.speed);
+  for (const b of $("speedSeg").children) b.setAttribute("aria-pressed", S.vib < 0 && Number(b.dataset.speed) === S.speed);
+  for (const b of $("vibSeg").children) b.setAttribute("aria-pressed", Number(b.dataset.vib) === S.vib);
   $("loudEach").setAttribute("aria-pressed", !S.real); $("loudReal").setAttribute("aria-pressed", S.real);
 }
 $("listenOne").addEventListener("click", () => play(false));
@@ -910,7 +969,15 @@ function setStation(id) {
   for (const b of $("stationSeg").children) b.setAttribute("aria-pressed", b.dataset.id === id);
   requestDraw();
 }
-function setSpeed(sp) { if (playing()) stopAudio(); S.speed = sp; updateListenButtons(); showMore(); }
+function setSpeed(sp) { if (playing()) stopAudio(); S.speed = sp; S.vib = -1; updateListenButtons(); showMore(); }
+// 振動スピーカーの鳴らし方 i(もう一度押すと耳で聴く音に戻す)。テーマを変えても続ける
+function setVib(i) { if (playing()) stopAudio(); S.vib = S.vib === i ? -1 : i; updateListenButtons(); showMore(); }
+META.vib.modes.forEach((v, i) => {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = v.label; b.dataset.vib = i;
+  b.addEventListener("click", () => setVib(i));
+  $("vibSeg").append(b);
+});
 function showMore() {
   const th = theme(), f = META.filters.find(f => f.key === S.filter);
   if (freqMode()) {
@@ -925,8 +992,18 @@ function showMore() {
     + lineNames(th).map(([t, name, mark]) => `${mark}(${t ? `${t} 秒の紫の点線` : "0 秒の線"})は「${name}」です。`).join("")
     + (th.rows.some(r => Object.keys(r.phases).length) ? "青の P・赤の S の破線は、震源から計算した到着の見込みです(実際とは 1〜2 秒ずれることがあります)。" : "")
     + (f ? `フィルタ ${f.key} は ${f.low}〜${f.high} Hz(${f.sound})の揺れだけを通します。` : "")
-    + `×${S.speed} は ${S.speed} 倍の速さで、揺れの周波数も ${S.speed} 倍の音になります(5 Hz の揺れが ${5 * S.speed} Hz の音に)。`
+    + (vibMode() ? vibText(vibMode())
+      : `×${S.speed} は ${S.speed} 倍の速さで、揺れの周波数も ${S.speed} 倍の音になります(5 Hz の揺れが ${5 * S.speed} Hz の音に)。`)
     + "「それぞれ最大」は段ごとに音の大きさをそろえ、「本当の大きさの比」は揺れの大きさの違いがそのまま音の大きさの違いになります。";
+}
+
+// 振動スピーカーの鳴らし方の説明
+function vibText(v) {
+  const [lo, hi] = META.vib.band, to = f => f * v.speed + v.add;
+  return `「${v.label}」は振動スピーカー(板に付けて体で感じる)のための音です。${lo}〜${hi} Hz の揺れだけを使い、${v.speed} 倍の速さにして`
+    + (v.add ? `、さらに高さを ${v.add} Hz 上げます(5 Hz の揺れが ${to(5)} Hz、10 Hz が ${to(10)} Hz に。時間は 1/${v.speed})。もとの時間に近い揺れの雰囲気を感じられます。`
+             : `います(5 Hz の揺れが ${to(5)} Hz に。時間は 1/${v.speed})。揺れの高さの比がそのまま残るので、揺れの種類の違いを感じられます。`)
+    + "振動スピーカーは 20 Hz より低い揺れをほとんど伝えません。";
 }
 
 // --- 画面の切り替え ---
