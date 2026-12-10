@@ -3,7 +3,7 @@
 #   iPhone などのイヤホン端子からアンプを通して振動スピーカーに流し、どの周波数から体に伝わるか、どの音量がよいかを確かめる。
 #   ページ(ファイル1つ)の中で WAV を作り、audio 要素で鳴らす(iPhone の消音モードでも鳴る。Web Audio は消音モードで鳴らない)
 #   ・一定の高さの音(5〜80 Hz、各 4 秒) ・ゆっくり上がっていく音(5→80 Hz、30 秒。今の周波数を表示)
-#   ・とぎれとぎれの音(20 Hz を 0.5 秒ごと) ・地震・発破の上下動(2〜30 Hz。それぞれ最大か、本当の大きさの比)を 7 通りで:
+#   ・とぎれとぎれの音(20 Hz を 0.5 秒ごと) ・地震・発破の上下動(2〜30 Hz。それぞれ最大か、本当の大きさの比)を 9 通りで:
 #     もとの速さ/2 倍速・4 倍速・8 倍速(高さも 2・4・8 倍になる)/40 Hz の音の強さを揺れの強さの曲線で変える(iPhone の振動と同じ計算)/
 #     もとの速さのまま高さを +30 Hz ずらす(解析信号で周波数をずらす。2〜15 Hz → 32〜45 Hz)/2 倍速にして +20 Hz(2〜15 Hz → 24〜50 Hz)
 #   4 倍速と +30 Hz がよく感じられた。馬場の発破は 4 倍速では少し弱い(地盤のため低い揺れが多いからか)→ 2 倍速 +15 Hz を足した。+15 Hz は 4 倍速・+30 Hz より弱く感じた → +20 Hz にした
@@ -13,6 +13,8 @@
 #   波形は波形のページ batch_plots/quakes/locate/usu_quakes_waves.html(quake_wave_view.py)と、少し遠い地震(S-P 時間の長いもの)は
 #   揺れを比べるページ batch_plots/quiz/compare.html(shake_compare.py)から読む。満点の記録だけを使う
 #   有珠山の地震は S-P 0.7 秒で P波と S波を分けて感じにくかった(2026-12-10)→ 渡島地方東部 M2.9(S-P 約 7 秒)・苫小牧沖 M3.6(約 14 秒)を足した
+#   花火(川南)・列車(特急・貨物。馬場)は 10 Hz より高い揺れが多いので、もとの速さで感じられるかを試す(2〜80 Hz。2026-12-10)
+#   → 音としては聴き取りにくいが、振動はもとの速さでも感じられた。列車のために、もとの速さで +5 Hz・+10 Hz を足した
 # 使い方: ../venv/bin/python3 scripts/speaker_test.py [-o batch_plots/quiz/speaker_test.html]
 import argparse
 import base64
@@ -32,32 +34,40 @@ OUT = ROOT / "batch_plots/quiz/speaker_test.html"
 COMPARE = ROOT / "batch_plots/quiz/compare.html"     # 揺れを比べるページ(shake_compare.py)。少し遠い地震をここから読む
 WAVE_RATE = 1000     # ページに入れる波形のサンプリング周波数(250 Hz から上げておく。ページでは 8000 Hz の WAV にする)
 LEAD = 2.0           # P波の何秒前から切り出すか
-# ページに入れる波形: (読むページ, 地震, 拠点, 表示の名前, 長さ [秒])
+# ページに入れる波形: (読むページ, 地震, 拠点, 表示の名前, 長さ [秒][, 設定])
 #   "quake" ... 波形のページの地震の番号(P・S は読み取り)、"compare" ... 比べるページの (テーマの番号, 段の番号)(P・S は震源からの見込み)
+#   設定: "start" ... P波の見込みが無い段(花火・列車)で、段の基準の時刻から何秒の所から切り出すか、
+#         "band" ... 使う揺れの帯域 [Hz](省くと 2〜30 Hz。上の端はサンプリングの 0.45 倍まで)
 WAVES = [("quake", 17, "Mimatsu", "有珠山の地震 M1.2(三松。S-P 0.7 秒)", 12.0),
          ("quake", 20, "Mimatsu", "発破(三松)", 12.0),
          ("quake", 20, "Bamba", "発破(馬場。発破の場所にいちばん近い)", 12.0),
          ("compare", (8, 0), "Mimatsu", "渡島地方東部 M2.9(58 km。三松。S-P 約 7 秒)", 20.0),
-         ("compare", (2, 1), "Mimatsu", "苫小牧沖 M3.6(100 km。三松。S-P 約 14 秒)", 30.0)]
+         ("compare", (2, 1), "Mimatsu", "苫小牧沖 M3.6(100 km。三松。S-P 約 14 秒)", 30.0),
+         # 花火・列車は 10 Hz より高い揺れが多い(花火の北大は半分ほどが 20 Hz より上)ので、もとの速さで感じられるかを試す(2〜80 Hz)
+         ("compare", (5, 0), "Hokudai", "花火 1 発(川南。音が空気を伝わって届く)", 12.0, {"start": -2.0, "band": (2.0, 80.0)}),
+         ("compare", (3, 0), "Bamba", "列車 特急(馬場)", 30.0, {"start": -15.0, "band": (2.0, 80.0)}),
+         ("compare", (3, 4), "Bamba", "列車 貨物(馬場)", 40.0, {"start": -10.0, "band": (2.0, 80.0)})]
 TONES = [5, 8, 10, 15, 20, 30, 45, 60, 80]
 CARRIER = 40         # 強さの曲線で鳴らす音の高さ [Hz](BST-2 でいちばん強く感じた高さ)
 # 高さをずらす鳴らし方: (速さの倍率, 鳴らすときに上がる幅 [Hz])。速めると高さも倍になるので、もとの波形では 上がる幅 ÷ 倍率 だけずらしておく
-#   (1, 30) ... もとの速さで 5 Hz → 35 Hz、(2, 20) ... 2 倍速で 5 Hz → 30 Hz・10 Hz → 40 Hz(低い揺れの多い馬場の発破も上げつつ、時間は 1/2)
-SHIFTS = [(1, 30.0), (2, 20.0)]
+#   (1, 5)・(1, 10) ... もとの速さで少しだけ上げる(列車は 10〜20 Hz が中心なので、20 Hz より上に寄せる)、(1, 30) ... もとの速さで 5 Hz → 35 Hz、(2, 20) ... 2 倍速で 5 Hz → 30 Hz・10 Hz → 40 Hz(低い揺れの多い馬場の発破も上げつつ、時間は 1/2)
+SHIFTS = [(1, 5.0), (1, 10.0), (1, 30.0), (2, 20.0)]
 
 
-# ページと同じフィルタ(2〜30 Hz、往復。カウントの整数に丸める)。rate は波形のサンプリング周波数
-def filtered(values, rate):
-  sos = np.array([[b0, b1, b2, 1.0, a1, a2] for b0, b1, b2, a1, a2 in filter_sections(PICK_BAND, rate)])
+# ページと同じフィルタ(2〜30 Hz、往復。カウントの整数に丸める)。rate は波形のサンプリング周波数、band は帯域(上の端は 0.45 倍まで)
+def filtered(values, rate, band=PICK_BAND):
+  band = (band[0], min(band[1], 0.45 * rate))
+  sos = np.array([[b0, b1, b2, 1.0, a1, a2] for b0, b1, b2, a1, a2 in filter_sections(band, rate)])
   x = np.asarray(values, dtype=float)
   return np.round(sosfilt(sos, sosfilt(sos, x)[::-1])[::-1])
 
 # 1 つの段を切り出す。v ... フィルタをかけた上下動 [nm/s](rate、最初の点は P波から t0 秒)、s ... P波から S波までの秒
+#   P波の無い段(花火・列車)は、切り出しの LEAD 秒後を 0 秒にして渡し、p_mark=False で P の線を引かない
 #   戻り値 ... {"x": P波の LEAD 秒前から length 秒の WAVE_RATE の波形, "marks": 区間の先頭からの P・S の秒,
 #              "level": 強さの曲線の関数(ref ... 強さ 1 にする揺れの大きさ。省くと区間の中のいちばん強い所), "envPeak": 揺れの大きさの最大}
 #   強さの曲線は iPhone の振動と同じ計算(haptic_page.haptic_curve)だが、上下動だけで求める(鳴らすのが上下動のため)。
 #   雑音は P波の 1 秒前までで見る(発生の時刻の代わりに P波を 0 秒にして渡す)
-def cut_segment(v, rate, t0, s, length, hp=HAPTIC):
+def cut_segment(v, rate, t0, s, length, hp=HAPTIC, p_mark=True):
   start = -LEAD
   i0 = int(round((start - t0) * rate))
   x = resample_poly(v[i0:i0 + int(round(length * rate))], WAVE_RATE, rate)
@@ -68,11 +78,12 @@ def cut_segment(v, rate, t0, s, length, hp=HAPTIC):
     if ref is None and vals.max() > 0:     # 段ごとなら、区間の中のいちばん強い所を 1 に(区間の外がいちばん大きいことがある)
       vals = vals / vals.max()
     return {"t0": round(float(times[0]), 4), "dt": hp["frame"] / rate, "v": [round(float(a), 3) for a in vals]}
-  return {"x": x, "marks": {"P": LEAD, "S": s + LEAD if s is not None else None}, "level": level,
+  marks = {"P": LEAD, "S": s + LEAD if s is not None else None} if p_mark else {}
+  return {"x": x, "marks": marks, "level": level,
           "envPeak": float(haptic_envelope(traces, len(v), rate, hp).max())}
 
 # 波形のページの地震 no の拠点(P・S は読み取り)。戻り値 ... (時刻の文字列, cut_segment の結果)
-def quake_segment(meta, blocks, no, station, length):
+def quake_segment(meta, blocks, no, station, length, opts=None):
   ev = next(e for e in meta["events"] if e["no"] == no)
   item = json.loads(blocks[str(no)])[station]["U"]
   pick = ev["picks"][station]
@@ -86,8 +97,9 @@ def load_compare(path):
   meta = json.loads(re.search(r'id="meta"[^>]*>(.*?)</script>', text, re.S).group(1))
   return meta, dict(re.findall(r'<script type="application/json" id="w(\d+_\d+)">(.*?)</script>', text, re.S))
 
-# 比べるページのテーマ no の段 k の拠点(P・S は震源からの見込み。記録の無い所は 0)
-def compare_segment(meta, blocks, key, station, length):
+# 比べるページのテーマ no の段 k の拠点(P・S は震源からの見込み。記録の無い所は 0)。opts は WAVES の設定
+def compare_segment(meta, blocks, key, station, length, opts=None):
+  opts = opts or {}
   no, k = key
   th = next(t for t in meta["themes"] if t["no"] == no)
   row = th["rows"][k]
@@ -95,10 +107,13 @@ def compare_segment(meta, blocks, key, station, length):
   raw = decode_samples(item["d"]).astype(float)
   for g0, g1 in item.get("g", []):
     raw[g0:g1] = 0.0
-  v = filtered(raw, th["rate"]) * item["s"]
+  v = filtered(raw, th["rate"], opts.get("band", PICK_BAND)) * item["s"]
+  hp = meta.get("haptic", HAPTIC)
+  if "start" in opts:
+    return row["time"], cut_segment(v, th["rate"], th["t0"] - (opts["start"] + LEAD), None, length, hp, p_mark=False)
   ph = row["phases"][station]
   s = ph["s"] - ph["p"] if ph.get("s") is not None else None
-  return row["time"], cut_segment(v, th["rate"], th["t0"] - ph["p"], s, length, meta.get("haptic", HAPTIC))
+  return row["time"], cut_segment(v, th["rate"], th["t0"] - ph["p"], s, length, hp)
 
 # 波形の周波数を、時間を変えずに shift Hz だけ上げる(解析信号に exp(i2πft) を掛けた実部)
 def freq_shift(x, shift, rate=WAVE_RATE):
@@ -160,12 +175,13 @@ button[aria-pressed="true"] { background: var(--accent); color: var(--bg); }
 <p class="note">揺れの始まりと終わりが、どのくらいはっきり伝わるかを確かめます(地震の P波・S波の始まりを感じられるか)。</p>
 <div class="grid"><button type="button" id="pulse">▶ 20 Hz をとぎれとぎれに</button></div>
 
-<h2>4. 地震と発破の揺れ(上下動、2〜30 Hz)</h2>
-<p class="note">満点地震計で記録した揺れ(P波の 2 秒前から 12〜30 秒分)を、7 通りの鳴らし方で流します。有珠山の地震は S-P 時間(P波から S波まで)が 0.7 秒と短いので、P波と S波を分けて感じるには、少し遠い地震(渡島地方東部・苫小牧沖)を使います。少し遠い地震の P・S の線は、震源からの見込みです。</p>
+<h2>4. 地震・発破・花火・列車の揺れ(上下動)</h2>
+<p class="note">満点地震計で記録した揺れ(P波の 2 秒前から 12〜40 秒分)を、9 通りの鳴らし方で流します。有珠山の地震は S-P 時間(P波から S波まで)が 0.7 秒と短いので、P波と S波を分けて感じるには、少し遠い地震(渡島地方東部・苫小牧沖)を使います。少し遠い地震の P・S の線は、震源からの見込みです。花火と列車は 2〜80 Hz(ほかは 2〜30 Hz)の揺れで、高い揺れが多いので「もとの速さ」でも感じられるかを試します。</p>
 <ul class="note">
 <li><b>もとの速さ</b>: 速度の波形をそのまま。揺れのほとんどが 15 Hz より下なので、振動スピーカーではほとんど感じられません(試した結果)</li>
 <li><b>2 倍速・4 倍速・8 倍速</b>: 速めて流すと、揺れの高さも 2・4・8 倍になります。4 倍速と 8 倍速では、感じやすい 20〜80 Hz に入ります(2 倍速はほとんどが 15 Hz より下に残る)。高さの比はもとのまま残るので、地震と発破の高さの違いがいちばんよく残ります。波形の形は残りますが、時間は 1/2・1/4・1/8 に縮みます</li>
 <li><b>40 Hz の強さ</b>: いちばん感じやすい 40 Hz の音を、揺れの強さの曲線(iPhone の振動と同じ計算)で強めたり弱めたりします。もとの速さのまま、揺れの始まりと強弱が伝わります。揺れの高さの違いは伝わりません</li>
+<li><b>高さ +5 Hz・+10 Hz</b>: もとの速さのまま、高さを少しだけ上げます。列車(10〜20 Hz が中心)を、感じやすい 20 Hz より上に寄せます</li>
 <li><b>高さ +30 Hz</b>: もとの速さのまま、揺れの高さだけを 30 Hz 上げます(5 Hz の揺れは 35 Hz、10 Hz は 40 Hz)。地震と発破の高さの違いも少し残ります</li>
 <li><b>2 倍速 +20 Hz</b>: 2 倍速にして、さらに高さを 20 Hz 上げます(5 Hz の揺れは 30 Hz、10 Hz は 40 Hz)。時間は 1/2。高さの違いは 4 倍速と +30 Hz の間くらい残ります</li>
 </ul>
@@ -216,13 +232,21 @@ function pulses() {
   for (let i = 0; i < x.length; i++) if (Math.floor(i / RATE / 0.5) % 2 === 1) x[i] = 0;
   return x;
 }
-// ページに入れた波形(WAVE_RATE、いちばん大きい所が 32767)を、RATE の -AMP〜AMP にする(直線でつなぐ)。speed 倍の速さで読む
+// ページに入れた波形(WAVE_RATE、いちばん大きい所が 32767)を、RATE の -AMP〜AMP にする(帯域を制限した補間)。speed 倍の速さで読む
+// 補間は、帯域を制限した補間(窓をかけた sinc、前後 8 点)。直線でつなぐと、1000 Hz の前後に元に無い音ができて、
+// もとの速さの花火のように揺れそのものが耳に聞こえにくい音では、それが高い雑音として聞こえた(2026-12-10)
 function waveSamples(pcm, gain, speed) {
-  const bytes = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)), src = new Int16Array(bytes.buffer);
-  const r = DATA.waveRate / RATE * speed, n = Math.floor((src.length - 1) / r), x = new Float32Array(n);
+  const bytes = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)), src = new Int16Array(bytes.buffer), m = src.length, HALF = 8;
+  const r = DATA.waveRate / RATE * speed, n = Math.floor((m - 1) / r), x = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const p = i * r, j = Math.floor(p), a = p - j, s0 = src[j] || 0, s1 = src[Math.min(j + 1, src.length - 1)] || 0;
-    x[i] = AMP * gain * (s0 + (s1 - s0) * a) / 32767;
+    const p = i * r, k = Math.floor(p);
+    let sum = 0;
+    for (let j = k - HALF + 1; j <= k + HALF; j++) {
+      if (j < 0 || j >= m) continue;
+      const d = p - j, win = 0.5 + 0.5 * Math.cos(Math.PI * d / HALF);
+      sum += src[j] * (d === 0 ? 1 : Math.sin(Math.PI * d) / (Math.PI * d)) * win;
+    }
+    x[i] = AMP * gain * sum / 32767;
   }
   return x;
 }
@@ -352,7 +376,7 @@ def build(page=PAGE, wave_list=WAVES, compare=COMPARE):
       sources[kind] = load_page(page) if kind == "quake" else load_compare(compare)
     return sources[kind]
   cut = {"quake": quake_segment, "compare": compare_segment}
-  segs = [(name, length, *cut[kind](*source(kind), key, station, length)) for kind, key, station, name, length in wave_list]
+  segs = [(name, length, *cut[kind](*source(kind), key, station, length, *opts)) for kind, key, station, name, length, *opts in wave_list]
   common = max(seg["envPeak"] for *_, seg in segs)
   waves = []
   for name, length, time, seg in segs:

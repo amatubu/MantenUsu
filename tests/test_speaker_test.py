@@ -65,6 +65,7 @@ def test_build_page(tmp_path):
   data = json.loads(re.search(r"const DATA = (.*?);\n", text).group(1))
   assert data["tones"] == sp.TONES and data["waveRate"] == sp.WAVE_RATE
   assert data["waves"][0]["name"] == "テストの地震" and len(data["waves"][0]["env"]) == 240
+  assert "Math.sin(Math.PI * d) / (Math.PI * d)" in text     # 音にするときは帯域を制限した補間(直線でつなぐと高い雑音が出る)
 
 
 def test_freq_shift_moves_tone_up():
@@ -93,3 +94,18 @@ def test_build_page_strength_and_shift(tmp_path):
   assert w["lvReal"] == lv
   assert len(w["shifts"]) == len(sp.SHIFTS)
   assert all(len(base64.b64decode(d["pcm"])) == len(base64.b64decode(w["pcm"])) for d in w["shifts"])
+
+
+def test_compare_segment_without_p(tmp_path):
+  # P波の見込みが無い段(花火・列車): 基準の時刻からの start 秒から切り出し、P・S の線は引かない。帯域を広げると高い揺れも残る
+  path = tmp_path / "compare.html"
+  fake_compare(path)
+  meta, blocks = sp.load_compare(path)
+  _, seg = sp.compare_segment(meta, blocks, (2, 0), "Mimatsu", 10.0, {"start": 10.0})
+  assert seg["marks"] == {} and len(seg["x"]) == 10 * sp.WAVE_RATE
+  t = np.arange(len(seg["x"])) / sp.WAVE_RATE
+  assert np.abs(seg["x"][(t > 2.3) & (t < 4)]).max() > 20 * np.abs(seg["x"][t < 1.5]).max()     # 揺れは 12 秒 = 切り出しの 2 秒から
+  rate = 250
+  x = np.sin(2 * np.pi * 45 * np.arange(10 * rate) / rate) * 1000
+  narrow, wide = sp.filtered(x, rate)[500:-500], sp.filtered(x, rate, (2.0, 80.0))[500:-500]
+  assert np.abs(narrow).max() < 0.1 * np.abs(wide).max()

@@ -238,7 +238,7 @@ def test_page_has_haptics(tmp_path):
 
 
 def test_page_has_vibration_speaker(tmp_path, stations):
-  # 振動スピーカー(TODO 60)の鳴らし方の設定(2〜30 Hz のフィルタ・速さ・ずらす幅)と、ボタンの置き場所
+  # 振動スピーカー(TODO 60)の鳴らし方の設定(帯域のフィルタ・速さ・ずらす幅)と、ボタンの置き場所
   st = obspy.Stream([make_trace(np.arange(40 * 250) % 7 * 5.96, "Hokudai", T0 - timedelta(seconds=10))])
   th = {"no": 1, "title": "比べる", "text": "", "look": "", "ref": "発生時刻", "show": (-5.0, 20.0),
         "align_p": False, "first": "Hokudai", "common": False, "filter": "", "speeds": [40], "paper": [""], "pick": True,
@@ -248,8 +248,14 @@ def test_page_has_vibration_speaker(tmp_path, stations):
   sc.write_page(path, [(info, waves)])
   text = path.read_text(encoding="utf-8")
   meta = json.loads(re.search(r'id="meta">(.*?)</script>', text, re.S).group(1))
-  assert meta["vib"]["band"] == [2.0, 30.0] and list(meta["vib"]["sections"]) == ["250"]
-  assert [(m["speed"], m["add"]) for m in meta["vib"]["modes"]] == [(4, 0.0), (2, 20.0)]
+  modes = meta["vib"]["modes"]
+  assert [(m["speed"], m["add"]) for m in modes] == [(4, 0.0), (2, 20.0), (1, 10.0), (1, 0.0)]
+  assert [m["bands"]["250"] for m in modes] == [[2.0, 30.0], [2.0, 30.0], [2.0, 80.0], [2.0, 80.0]] and list(modes[0]["sections"]) == ["250"]
+  # 「振動 +10 Hz」は列車のテーマだけ
+  assert meta["themes"][0]["vib"] == [0, 1]
+  assert sc.vib_modes_for([{"kind": "鉄道"}, {"kind": "発破"}]) == [0, 1, 2]
+  assert sc.vib_modes_for([{"kind": "花火"}]) == [0, 1, 3]
+  assert sc.vib_band((2.0, 80.0), 125) == (2.0, 56.25)     # 125 Hz の記録では、通せる上の端まで
   assert 'id="vibSeg"' in text and "function freqShift(" in text
 
 
