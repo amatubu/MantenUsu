@@ -5,7 +5,8 @@
 #   高さだけを +100・+200・+400 Hz ずらして聞こえるようにする(時間は振動とぴったり合う)。どのくらいずらすと自然に聞こえるかを試す。
 #   比べるために、速めて聴く音(地震は 40 倍速など。長さは合わない)も鳴らせる。
 #   出し方: 耳だけ(左右とも耳の音。iPhone のスピーカーで試す)/左が振動・右が耳(アンプの左に振動スピーカー、右に小さなスピーカー)/
-#   振動だけ(左右とも振動の音)。アンプ(NS-01G Pro)の音量は左右いっしょなので、左右に分けるときの耳の音の大きさはページで合わせる
+#   振動だけ(左右とも振動の音)/振動と耳を混ぜる(左右とも同じ。振動スピーカー 1 つで、揺れを感じながら、振動スピーカーを付けた
+#   机や板から出る耳の音も聴く)。アンプ(NS-01G Pro)の音量は左右いっしょなので、耳の音の大きさはページで合わせる
 #   波形は振動スピーカーの試験のページ(speaker_test.py)と同じ所から同じように切り出す(満点の記録だけ)
 #   振動の鳴らし方は、試験で決めたもの(地震・発破は 4 倍速、遠くの地震は 2 倍速 +20 Hz、列車はもとの速さ +10 Hz、花火はもとの速さ)
 # 使い方: ../venv/bin/python3 scripts/ear_test.py [-o batch_plots/quiz/ear_test.html]
@@ -75,7 +76,7 @@ canvas { width: 100%; height: 70px; background: #f4f4f2; border-radius: 8px; dis
 <h2>出し方</h2>
 <div class="seg" id="outSeg"></div>
 <p class="note" id="outNote"></p>
-<h2>耳の音の大きさ(左: 振動 / 右: 耳 のとき)</h2>
+<h2>耳の音の大きさ(左右に分ける・混ぜるとき)</h2>
 <div class="seg" id="gainSeg"></div>
 <p class="note">アンプの音量のつまみは左右いっしょに動くので、振動に合わせてつまみを決め、耳の音の大きさはここで合わせます。</p>
 <h2>揺れ</h2>
@@ -83,11 +84,12 @@ canvas { width: 100%; height: 70px; background: #f4f4f2; border-radius: 8px; dis
 <script>
 const DATA = __DATA__;
 const RATE = 16000, AMP = 0.7, HALF = 8;
-const OUTS = [["ear", "耳だけ(左右とも)"], ["lr", "左: 振動 / 右: 耳"], ["vib", "振動だけ(左右とも)"]];
+const OUTS = [["ear", "耳だけ(左右とも)"], ["lr", "左: 振動 / 右: 耳"], ["mix", "振動と耳を混ぜる"], ["vib", "振動だけ(左右とも)"]];
 const OUT_NOTES = { ear: "iPhone のスピーカーやイヤホンで、耳の音だけを聴きます。",
   lr: "アンプの左に振動スピーカー、右に小さなスピーカーをつないで、揺れと音を同時に出します。",
+  mix: "振動と耳の音を混ぜて、左右とも同じ音にします。振動スピーカー 1 つで、揺れを感じながら、振動スピーカーを付けた机や板から出る耳の音も聴きます。",
   vib: "振動スピーカーの音だけです(左右とも同じ)。" };
-let ear = 2, out = "ear", earGain = 0.5, cur = null;
+let ear = 1, out = "mix", earGain = 1, cur = null;
 const el = new Audio(); let url = "", raf = 0;
 
 function decode(pcm) { const b = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)); return new Int16Array(b.buffer); }
@@ -127,7 +129,14 @@ function sound(w) {
   const e = earS(), speed = isRef() ? w.ref : w.vib.speed;
   if (out === "ear" || isRef()) return { blob: stereoWav(e, e), speed };
   for (let k = 0; k < e.length; k++) e[k] *= earGain;
-  return { blob: stereoWav(vib(), e), speed };
+  const v = vib();
+  if (out === "lr") return { blob: stereoWav(v, e), speed };
+  // 混ぜる: 振動 + 耳(耳の大きさをかけたもの)。いちばん大きい所を 1 にする
+  const n = Math.min(v.length, e.length), m = new Float32Array(n);
+  let pk = 0;
+  for (let k = 0; k < n; k++) { m[k] = v[k] + e[k]; pk = Math.max(pk, Math.abs(m[k])); }
+  if (pk > 0) for (let k = 0; k < n; k++) m[k] /= pk;
+  return { blob: stereoWav(m, m), speed };
 }
 function earLabel(w) {
   if (isRef()) return `耳: ${w.ref} 倍速`;
@@ -176,7 +185,7 @@ function seg(id, items, get, set) {
   });
 }
 function update() {
-  document.getElementById("outNote").textContent = OUT_NOTES[out] + (isRef() && out === "lr" ? "「速めて(参考)」は長さが合わないので、耳の音だけを左右から出します。" : "");
+  document.getElementById("outNote").textContent = OUT_NOTES[out] + (isRef() && (out === "lr" || out === "mix") ? "「速めて(参考)」は長さが合わないので、耳の音だけを左右から出します。" : "");
   DATA.waves.forEach((w, i) => { document.getElementById("s" + i).textContent = `${w.time}・${w.length} 秒・${vibLabel(w)}・${earLabel(w)}`; });
 }
 seg("earSeg", [...DATA.shifts.map((s, i) => [i, s ? `+${s} Hz` : "そのまま"]), [DATA.shifts.length, "速めて(参考)"]], () => ear, v => ear = v);

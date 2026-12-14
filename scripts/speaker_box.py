@@ -2,7 +2,8 @@
 # FOSTEX P1000K(10 cm フルレンジ)を、前の板の内側から付ける小さな閉じた箱(3D プリント用。TODO 62 の耳の音のスピーカー)
 #   前の窓の格子は、地震の波形 1 本の形の太い桟にする(有珠山の地震 M1.2 の北大の上下動。揺れ始めの 1.5 秒前から 12.5 秒を窓の幅
 #   いっぱいに。静かな所から急に大きくなり、おさまっていく形。上下の振れは 0.85 乗で少しだけ縮め、1.5 mm ごとの最大と最小を交互に
-#   つないだ線にする)。裏側に記録紙のような格子(縦の線は揺れ始めから 2 秒ごと、横の線は 15 mm ごと。格子の厚さの半分)を付けて支える
+#   つないだ線にする)。記録紙のような格子(縦の線は揺れ始めから 2 秒ごと、横の線は 15 mm ごと。格子の厚さいっぱい。浮く所が無いように)
+#   で支える。波形は前の面に色を変えて刷る(AMS のモディファイア)
 #   形は立方体に近く、3 つの寸法を少しずつ変える(箱の中の響きが重ならないように)
 #   部品は 2 つ: 箱(前の板・格子・まわりの壁が 1 つ。前を下にして刷る)と、後ろのふた(差し込む縁つき)
 #   ユニットは後ろの口から入れ、前の板の裏(浅いくぼみで位置を合わせる)に 4×8 のタッピングネジで留める(ネジは表に出ない)
@@ -40,7 +41,12 @@ POWER = 0.85        # 上下の振れを何乗で縮めるか(1 で本当の比�
 NOISE = 0.03        # これより小さい振れ(最大に対する割合)は 0 にする(揺れ始めの前の雑音)
 LINE = 2.2          # 波形の桟の太さ
 BIN = 1.5           # 波形を何 mm ごとの最大・最小にするか(細かすぎると刷れない)
-GRID_Y = 15.0       # 裏の記録紙のような格子の横の線の間隔 [mm](縦の線は 2 秒ごと)。太さ 1.4 mm、格子の厚さの半分
+INLAY_W = 0.45      # 色を変えて刷る細かい波形の線の太さ(AMS 用のモディファイアの STL。ノズル 0.4 mm で 1 本の線)
+INLAY_T = 0.4       # その厚さ(前の面から。前を下にして刷るので、初めの 2 層)
+INLAY_BIN = 1.5     # 色の波形を何 mm ごとの最大・最小にするか。BIN と同じなら桟のまん中の線(桟の形は変わらない)。
+                    # BIN より細かく(0.9 など)すると、色の線が桟からはみ出さないように桟を太らせるので、桟がつながって帯のようになる
+RIM = 0.35          # 細かくしたときに、色の線のまわりに残す桟のふち
+GRID_Y = 15.0       # 裏の記録紙のような格子の横の線の間隔 [mm](縦の線は 2 秒ごと)。太さ 1.4 mm、格子の厚さいっぱい
 COMPARE = HERE.parent / "batch_plots/quiz/compare.html"
 LID = 5.0           # ふたの板の厚さ
 LIP_H, LIP_T = 12.0, 6.0     # ふたの差し込む縁の高さ・厚さ
@@ -70,8 +76,9 @@ SCREW_Z = BACK - LIP_H / 2     # 側面のネジの高さ(縁のまん中)
 
 
 # 波形の線([(x, y)...]、x・y は mm。窓の中心が 0)と、時間の目盛り(揺れ始めからの秒ごとの x)。有珠山の地震 M1.2(2026-05-20)の
-# 北大の上下動(比べるページのテーマ 2 の最初の段。2〜30 Hz)。揺れ始めの WAVE_LEAD 秒前から WAVE_LEN 秒を、窓の幅いっぱいに
-def wave_line():
+# 北大の上下動(比べるページのテーマ 2 の最初の段。2〜30 Hz)。揺れ始めの WAVE_LEAD 秒前から WAVE_LEN 秒を、窓の幅いっぱいに。
+# bin mm ごとの最大と最小を交互につなぐ
+def wave_line(bin=BIN):
   import json
   import speaker_test as sp
   from quake_wave_view import decode_samples
@@ -86,14 +93,15 @@ def wave_line():
   n_end = len(x) // 8
   x[-n_end:] *= np.cos(np.linspace(0, np.pi / 2, n_end)) ** 2      # 終わりの 1/8 を絞り、右端の線へなめらかにつなぐ
   width = WINDOW - 2 * MARGIN
-  nb = int(width / BIN)
+  nb = int(width / bin)
   edges = np.linspace(0, len(x), nb + 1).astype(int)
   ys = [(x[e0:e1].max() if j % 2 == 0 else x[e0:e1].min()) for j, (e0, e1) in enumerate(zip(edges[:-1], edges[1:]))]
-  xs = -width / 2 + (np.arange(nb) + 0.5) * BIN
+  xs = -width / 2 + (np.arange(nb) + 0.5) * width / nb
   pts = [(-WINDOW / 2 - 2, 0.0)] + [(xx, SWING_MM * yy) for xx, yy in zip(xs, ys)] + [(WINDOW / 2 + 2, 0.0)]
   sec = width / WAVE_LEN
   ticks = [-width / 2 + (WAVE_LEAD + k) * sec for k in range(-int(WAVE_LEAD), int(WAVE_LEN - WAVE_LEAD) + 1)]
-  print(f"{STATION}: {WAVE_LEN:.0f} 秒を {width:.0f} mm に({sec:.1f} mm/秒)。揺れ始めは x = {-width / 2 + WAVE_LEAD * sec:.1f} mm")
+  if bin == BIN:
+    print(f"{STATION}: {WAVE_LEN:.0f} 秒を {width:.0f} mm に({sec:.1f} mm/秒)。揺れ始めは x = {-width / 2 + WAVE_LEAD * sec:.1f} mm")
   return pts, ticks
 
 
@@ -102,6 +110,14 @@ def thick_line(pts, w):   # 折れ線を太さ w の帯にする
   ring = np.column_stack([np.cos(ang), np.sin(ang)]) * r
   caps = [CrossSection.hull_points(np.vstack([ring + p0, ring + p1]).tolist()) for p0, p1 in zip(pts[:-1], pts[1:])]
   return CrossSection.batch_boolean(caps, OpType.Add)
+
+
+def inlay_shape():   # 色を変えて刷る細かい波形(窓の中だけ)
+  return thick_line(np.array(wave_line(INLAY_BIN)[0]), INLAY_W) ^ CrossSection.circle(WINDOW / 2 - 0.3, SEG)
+
+
+def make_inlay():    # AMS のモディファイアの STL(前の面から INLAY_T の厚さ)
+  return Manifold.extrude(inlay_shape(), INLAY_T)
 
 
 def make_body():
@@ -113,14 +129,17 @@ def make_body():
   # 格子: 地震の波形の形の桟(窓の円で切る)と、裏の縦の桟
   circle = CrossSection.circle(WINDOW / 2 + 0.5, SEG)
   pts, ticks = wave_line()
-  bars = thick_line(np.array(pts), LINE) ^ circle
+  bars = thick_line(np.array(pts), LINE)
+  if INLAY_BIN != BIN:
+    bars += thick_line(np.array(wave_line(INLAY_BIN)[0]), INLAY_W + 2 * RIM)
+  bars ^= circle
   b += Manifold.extrude(bars, GRILLE)
-  # 裏の記録紙のような格子: 縦の線は揺れ始めから 2 秒ごと、横の線は GRID_Y ごと
+  # 記録紙のような格子(前を下にして刷るので、浮く所が無いように格子の厚さいっぱい): 縦の線は揺れ始めから 2 秒ごと、横の線は GRID_Y ごと
   lines = [CrossSection.square([1.4, WINDOW + 2]).translate([x - 0.7, -WINDOW / 2 - 1]) for x in ticks[::2]]
   n = int(WINDOW / 2 / GRID_Y)
   lines += [CrossSection.square([WINDOW + 2, 1.4]).translate([-WINDOW / 2 - 1, k * GRID_Y - 0.7]) for k in range(-n, n + 1) if k]
   grid = CrossSection.batch_boolean(lines, OpType.Add) ^ circle
-  b += Manifold.extrude(grid, GRILLE / 2).translate([0, 0, GRILLE / 2])
+  b += Manifold.extrude(grid, GRILLE)
   # ユニットの下穴(前の板の裏から)
   r = PCD / 2 / math.sqrt(2)
   for sx in (-1, 1):
@@ -199,18 +218,19 @@ def figures(body, lid_on, unit, path):
   fill(ax, body.slice(GRILLE * 0.25), "#d9d4c7")
   for q in polys(body.slice(FRONT - POCKET_D - 1.0)):
     ax.plot(*np.vstack([q, q[:1]]).T, color="#c0392b", lw=0.8, ls="--")
-  ax.set_title("前から見た所(格子)\n赤の破線: 窓とユニットのネジ穴。細い格子は裏の記録紙の線(縦は 2 秒ごと)", fontsize=10)
+  fill(ax, inlay_shape(), "#1f4e9c", edge="none")
+  ax.set_title("前から見た所(格子)\n赤の破線: 窓とユニットのネジ穴。青: 色を変える波形\n細い格子は記録紙の線(縦は 2 秒ごと)", fontsize=10)
   ax = axs[1]
   fill(ax, make_lid().slice(1.0), "#b9c7d9")
   fill(ax, make_lid().slice(LID + 1.0), "#8fa3bf")
   ax.set_title("ふた(内側から見た所)\n濃い色: 差し込む縁・小さな穴: ケーブル", fontsize=10)
   ax = axs[2]
   for m, c in ((body, "#d9d4c7"), (lid_on, "#b9c7d9"), (unit, "#666666")):
-    cs = side_slice(m, 0.0)
+    cs = side_slice(m, 30.0)
     q = polys(cs)
     if q:
       fill(ax, CrossSection([np.column_stack([-a[:, 1], a[:, 0]]) for a in q]) if False else cs, c)
-  ax.set_title("横から見た断面(まん中で切る)\n左が前(格子)、右が後ろ(ふた)。後ろの切れ目はふたを留めるネジ穴", fontsize=10)
+  ax.set_title("横から見た断面(x = 30 mm で切る。ネジ穴を通らない所)\n左が前(格子)、右が後ろ(ふた)。青い L 字がふた(縁は箱の口の内側に差し込む)", fontsize=10)
   for a in axs:
     a.set_aspect("equal"); a.autoscale_view(); a.margins(0.06)
     a.tick_params(labelsize=8)
@@ -223,6 +243,10 @@ def main():
   OUT.mkdir(parents=True, exist_ok=True)
   write_stl(body, OUT / "p1000k_box_body.stl")
   write_stl(lid, OUT / "p1000k_box_lid.stl")
+  inlay = make_inlay()
+  write_stl(inlay, OUT / "p1000k_box_wave_color.stl")
+  out = (inlay - body).volume()
+  print(f"色の波形: {inlay.volume():.0f} mm3、桟からはみ出す分 {out:.3f} mm3")
   # 組んだ形(ふたは裏返して口に差し込む)
   lid_on = lid.rotate([180, 0, 0]).translate([0, 0, BACK + LID])
   figures(body, lid_on, unit, OUT / "p1000k_box.png")
