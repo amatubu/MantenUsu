@@ -1,0 +1,393 @@
+# shake_kiosk.py
+# 揺れを体で感じる展示のページ(iPad mini 用。TODO 62)
+#   iPad のイヤホン端子からアンプ(NS-01G Pro)を通して振動スピーカーに流し、ボタンを押すと揺れが 1 回鳴る。
+#   耳の音(振動と同じ速さで高さを +100 Hz 上げたもの)を、振動と混ぜて振動スピーカー 1 つで鳴らす(既定)か、
+#   左に耳の音・右に振動を分けて出す(小さなスピーカーを足したとき)。どちらも ear_test.py で試して決めた(2026-12-14)
+#   音だけ(振動スピーカーを使わないとき): これまでの聴き方で、速めて鳴らす(地震・発破は 20 倍速、遠くの地震は 40 倍速、
+#   列車は 10 倍速、花火は 4 倍速。ear_test.py の「速めて(参考)」と同じ)
+#   ボタンの組: ぜんぶ(6 つ)/こども(4 つ。発破と貨物列車を除く)
+#   鳴っている間の画面: なにも出さない(「からだで かんじてみよう」と残りの時間だけ)/ゆれる絵(家と地面の絵が揺れの強さで揺れる)
+#   係の人の設定: ページのアドレス(?out=mix&set=kids&view=shake&gain=1)か、左上の隅を 3 秒押して開く設定の画面
+#     out ... mix(混ぜる)・lr(左: 耳 / 右: 振動)・vib(振動だけ)・ear(音だけ。速めて聴く)、set ... all・kids、view ... calm・shake、gain ... 耳の音の大きさ
+#   波形は満点の記録だけを使う。有珠山の地震・発破は波形のページ、列車・花火は揺れを比べるページ(speaker_test.py と同じ)、
+#   遠くの地震(青森県東方沖 2025-12-08、洞爺湖町 震度 4)は daily_zips から読む
+# 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/shake_kiosk.html]
+import argparse
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+from scipy.signal import resample_poly
+
+import speaker_test as sp
+from haptic_export import PAGE, load_page
+from quake_wave_view import decode_samples
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "batch_plots/quiz/shake_kiosk.html"
+EAR_SHIFT = 100.0    # 耳の音を、振動と同じ速さにしたあとで上げる幅 [Hz]
+# 遠くの地震: 青森県東方沖 2025-12-08 23:15(洞爺湖町 震度 4)。三松の P波の時刻(上下動 2〜30 Hz が雑音の 5 倍を超えた所。JST)
+FAR_P = datetime(2025, 12, 8, 23, 15, 40, 950000)
+# 展示の揺れ: id, 読む所, 振動の (速さ, 上げる幅 [Hz], 音だけで速めて聴くときの速さ), こども向けの組に入れるか, 絵, 名前, ひとこと, 鳴ったあとの説明
+#   読む所: ("quake", 地震の番号, 拠点, P波の何秒前から, 長さ) ... 波形のページ
+#           ("compare", (テーマ, 段), 拠点, {"start": 段の基準から何秒, "band": 帯域}, 長さ) ... 揺れを比べるページ
+#           ("win", P波の時刻, 拠点, P波の何秒前から, 長さ) ... daily_zips
+#   有珠山の地震・発破は 1 回で終わるので、切り出しを 12 秒から 20 秒にのばす(4 倍速で 5 秒)。
+#   発破は、三松は前後の雑音(車など)が大きいので、立ち上がりのはっきりした北大にする
+KIOSK = [
+  ("usu", ("quake", 17, "Mimatsu", 4.0, 20.0), (4, 0.0, 20), True, "🌋", "うすざんの じしん",
+   "うすざんの したで おきた ちいさな じしん", "ちかくで おきた じしんは、ガタッと きて すぐに おさまるよ。"),
+  ("far", ("win", FAR_P, "Mimatsu", 5.0, 85.0), (2, 20.0, 40), True, "🌏", "とおくの じしん",
+   "あおもりけんの おきで おきた おおきな じしん", "さいしょに コトコト、すこし してから ユサユサ。とおくの じしんは、ゆれが ながく つづくよ。"
+   "(2025ねん12がつ8にち。とうやこちょうは しんど4)"),
+  ("blast", ("quake", 20, "Hokudai", 4.0, 20.0), (4, 0.0, 20), False, "💥", "はっぱ",
+   "こうじで いわを くだく ばくはつ", "こうじの ばくはつでも、じしんと にた ゆれが じめんを つたわるよ。"),
+  ("express", ("compare", (3, 0), "Bamba", {"start": -8.5, "band": (2.0, 80.0)}, 24.0), (1, 10.0, 10), True, "🚄", "とっきゅう",
+   "とうやの えきを とおる とっきゅう", "ガタン ゴトン。しゃりんが とおる たびに、きまった リズムで ゆれるよ。"),
+  ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, "🚃", "かもつれっしゃ",
+   "にもつを はこぶ ながい れっしゃ", "ながい れっしゃは、ゆれも ながく つづくよ。"),
+  ("fireworks", ("compare", (5, 0), "Hokudai", {"start": -4.0, "band": (2.0, 80.0)}, 14.0), (1, 0.0, 4), True, "🎆", "はなび",
+   "とうやこの はなび", "はなびの おとが そらを つたわって、じめんを ゆらすよ。"),
+]
+
+
+# 波形のページの地震 no の拠点を、P波の lead 秒前から length 秒(WAVE_RATE)。戻り値 ... (時刻の文字列, 波形)
+def quake_cut(meta, blocks, no, station, lead, length):
+  ev = next(e for e in meta["events"] if e["no"] == no)
+  item = json.loads(blocks[str(no)])[station]["U"]
+  rate = meta["rate"]
+  v = sp.filtered(decode_samples(item["d"]), rate) * item["s"]
+  i0 = int(round((ev["picks"][station]["p"] - lead - ev["t0"]) * rate))
+  return ev["time"][:19], v[i0:i0 + int(round(length * rate))], rate
+
+# daily_zips から、拠点の上下動を P波(p_time)の lead 秒前から length 秒(2〜30 Hz)
+def win_cut(load, p_time, station, lead, length):
+  pad = 30.0
+  st = load(p_time - timedelta(seconds=lead + pad), p_time + timedelta(seconds=length + pad))
+  tr = next(t for t in st if t.stats.station == station and t.stats.channel.endswith("U"))
+  rate = tr.stats.sampling_rate
+  x = np.ma.filled(np.ma.asarray(tr.data, dtype=float), 0.0)
+  v = sp.filtered(x - np.median(x), rate)
+  start = datetime.fromisoformat(str(tr.stats.starttime)[:26].rstrip("Z"))
+  i0 = int(round(((p_time - start).total_seconds() - lead) * rate))
+  return p_time.strftime("%Y-%m-%d %H:%M:%S"), v[i0:i0 + int(round(length * rate))], rate
+
+def default_load(t0, t1):
+  from quake_wave_view import load_stream
+  return load_stream(t0, t1)
+
+
+def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None):
+  kiosk = KIOSK if kiosk is None else kiosk
+  sources = {}
+  def source(kind):
+    if kind not in sources:
+      sources[kind] = load_page(page) if kind == "quake" else sp.load_compare(compare)
+    return sources[kind]
+  waves = []
+  for wid, src, (vspeed, vadd, ref), kids, icon, name, sub, after in kiosk:
+    kind, key, station, opt, length = src
+    if kind == "quake":
+      time, v, rate = quake_cut(*source(kind), key, station, opt, length)
+      x = resample_poly(v, sp.WAVE_RATE, rate)
+    elif kind == "win":
+      time, v, rate = win_cut(load, key, station, opt, length)
+      x = resample_poly(v, sp.WAVE_RATE, int(rate))
+    else:
+      time, seg = sp.compare_segment(*source(kind), key, station, length, opt)
+      x = seg["x"]
+    if len(x) < int(0.98 * length * sp.WAVE_RATE):
+      raise ValueError(f"{name}: 波形が短すぎます({len(x) / sp.WAVE_RATE:.1f} 秒 < {length} 秒)")
+    enc = lambda shift: sp.encode_wave(sp.freq_shift(x, shift / vspeed) if shift else x)[0]
+    frames = np.abs(x[:len(x) // 50 * 50]).reshape(-1, 50).max(axis=1)     # 0.05 秒ごとの揺れの大きさ(ゆれる絵に使う)
+    waves.append({"id": wid, "kids": kids, "icon": icon, "name": name, "sub": sub, "after": after, "time": time,
+                  "length": length, "speed": vspeed, "ref": ref, "vib": enc(vadd), "ear": enc(EAR_SHIFT),
+                  "plain": enc(0) if vadd else None,     # 音だけで速めて聴く波形(振動の波形が高さを上げていないときはそれを使う)
+                  "env": [round(float(a), 3) for a in frames / frames.max()]})
+  data = {"waveRate": sp.WAVE_RATE, "frame": 50 / sp.WAVE_RATE, "waves": waves}
+  return PAGE_HTML.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+
+
+PAGE_HTML = r"""<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ゆれを かんじよう">
+<title>ゆれを からだで かんじてみよう</title>
+<style>
+* { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html, body { margin: 0; height: 100%; background: #fdf8ee; color: #2b2b2b; font-family: -apple-system, "Hiragino Maru Gothic ProN", "Hiragino Sans", sans-serif;
+  touch-action: manipulation; overflow: hidden; }
+.screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+.screen.on { display: flex; }
+h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05em; }
+.lead { font-size: clamp(16px, 2.2vw, 22px); margin: 0 0 22px; color: #555; }
+#grid { display: grid; gap: 18px; width: 100%; max-width: 1080px; }
+#grid.n6 { grid-template-columns: repeat(3, 1fr); } #grid.n4 { grid-template-columns: repeat(2, 1fr); max-width: 860px; }
+.card { border: none; border-radius: 26px; background: #fff; box-shadow: 0 4px 0 #e2d6bd, 0 6px 18px rgba(0,0,0,0.08);
+  padding: 18px 12px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; font: inherit; color: inherit; }
+.card:active { transform: translateY(3px); box-shadow: 0 1px 0 #e2d6bd; }
+.card .ic { font-size: clamp(56px, 9vw, 92px); line-height: 1.1; }
+.card .nm { font-size: clamp(22px, 3vw, 32px); font-weight: 700; }
+.card .sb { font-size: clamp(13px, 1.6vw, 17px); color: #666; }
+#grid.n4 .card .ic { font-size: clamp(72px, 12vw, 120px); }
+.foot { font-size: 14px; color: #888; margin-top: 18px; }
+#playIcon { font-size: 80px; } #playName { font-size: clamp(28px, 4vw, 40px); font-weight: 700; margin: 6px 0 2px; }
+#cue { font-size: clamp(34px, 6vw, 64px); font-weight: 700; color: #c4471d; margin: 18px 0; }
+#scene { width: min(70vw, 560px); height: auto; display: none; }
+.shake #scene { display: block; } .shake #cue { font-size: clamp(24px, 3.4vw, 36px); margin: 6px 0; }
+#bar { width: min(80vw, 760px); height: 14px; border-radius: 7px; background: #eadfc8; overflow: hidden; margin: 18px 0; }
+#bar > div { height: 100%; width: 0; background: #e08a2c; }
+.big { font: inherit; font-size: 24px; font-weight: 700; padding: 14px 40px; border-radius: 40px; border: none; background: #4a7fc1; color: #fff; }
+.big.gray { background: #999; }
+#afterText { font-size: clamp(22px, 3.2vw, 34px); line-height: 1.7; max-width: 900px; text-align: center; margin: 8px 0 26px; }
+#corner { position: absolute; left: 0; top: 0; width: 70px; height: 70px; z-index: 5; }
+#admin { background: rgba(253, 248, 238, 0.98); z-index: 10; justify-content: flex-start; overflow-y: auto; }
+#admin h2 { font-size: 20px; margin: 18px 0 8px; } #admin .row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+#admin .opt { font: inherit; font-size: 17px; padding: 10px 16px; border-radius: 12px; border: 1px solid #aaa; background: #fff; }
+#admin .opt[aria-pressed="true"] { background: #1d6fd6; color: #fff; border-color: #1d6fd6; }
+#admin p { font-size: 14px; color: #555; max-width: 760px; line-height: 1.6; margin: 6px 0; }
+#msg { font-size: 16px; color: #b00; min-height: 1.4em; }
+</style>
+</head>
+<body>
+<div id="corner"></div>
+<section class="screen on" id="menu">
+  <h1>ゆれを からだで かんじてみよう</h1>
+  <p class="lead">えを おして、いたに てを おいてね</p>
+  <div id="grid"></div>
+  <p class="foot">ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。</p>
+  <p id="msg"></p>
+</section>
+<section class="screen" id="play">
+  <div id="playIcon"></div>
+  <div id="playName"></div>
+  <svg id="scene" viewBox="0 0 400 260" aria-hidden="true">
+    <rect x="0" y="0" width="400" height="260" fill="#dff0fb"/>
+    <g id="world">
+      <rect x="-40" y="190" width="480" height="90" fill="#8bbf5a"/>
+      <rect x="-40" y="190" width="480" height="8" fill="#6f9e45"/>
+      <g id="house">
+        <rect x="140" y="110" width="120" height="82" fill="#f6e3b4" stroke="#7a5a2e" stroke-width="4"/>
+        <polygon points="128,114 200,58 272,114" fill="#d0583a" stroke="#7a5a2e" stroke-width="4" stroke-linejoin="round"/>
+        <rect x="186" y="146" width="28" height="46" fill="#9a6b3a"/>
+        <rect x="154" y="128" width="22" height="20" fill="#bfe3f5" stroke="#7a5a2e" stroke-width="3"/>
+        <rect x="224" y="128" width="22" height="20" fill="#bfe3f5" stroke="#7a5a2e" stroke-width="3"/>
+      </g>
+      <g fill="#4e8a3a"><circle cx="70" cy="160" r="26"/><rect x="66" y="170" width="8" height="24" fill="#7a5a2e"/>
+        <circle cx="335" cy="165" r="20"/><rect x="331" y="172" width="8" height="20" fill="#7a5a2e"/></g>
+    </g>
+  </svg>
+  <div id="cue">からだで かんじてみよう</div>
+  <div id="bar"><div></div></div>
+  <button class="big gray" id="stopBtn" type="button">やめる</button>
+</section>
+<section class="screen" id="after">
+  <div id="afterIcon" style="font-size:72px"></div>
+  <div id="afterText"></div>
+  <button class="big" id="backBtn" type="button">もどる</button>
+</section>
+<section class="screen" id="admin">
+  <h1 style="font-size:26px">係の人の設定</h1>
+  <h2>出し方</h2><div class="row" id="optOut"></div>
+  <p>混ぜる ... 振動と耳の音を混ぜて、振動スピーカー 1 つで鳴らします。左右に分ける ... アンプの右に振動スピーカー、左に小さなスピーカーをつなぎます。<br>音だけ ... 振動スピーカーを使わず、ふつうのスピーカーで、速めて聴きます(地震・発破は 20 倍速、遠くの地震は 40 倍速、列車は 10 倍速、花火は 4 倍速)。耳の音の大きさは使いません。</p>
+  <h2>耳の音の大きさ</h2><div class="row" id="optGain"></div>
+  <h2>ボタン</h2><div class="row" id="optSet"></div>
+  <h2>鳴っている間の画面</h2><div class="row" id="optView"></div>
+  <h2>ためしに鳴らす</h2><div class="row"><button class="opt" id="testBtn" type="button">うすざんの じしんを鳴らす</button></div>
+  <p>設定はページのアドレスに入ります(例: <code id="urlNow"></code>)。この設定のアドレスでホーム画面に追加しておくと、そのアイコンから同じ設定で開けます。<br>
+  展示の間は「アクセスガイド」(設定 → アクセシビリティ → アクセスガイド)で、このページから出られないようにしてください。自動ロックは「なし」にしておきます。<br>
+  音量は、アンプのつまみを振動に合わせて決め、iPad の音量は最大にしておきます。</p>
+  <div class="row" style="margin-top:14px"><button class="big" id="closeAdmin" type="button">とじる</button></div>
+</section>
+<script>
+const DATA = __DATA__;
+const RATE = 16000, AMP = 0.7, HALF = 8, AFTER_SEC = 20;
+const OPTS = {
+  out: [["mix", "混ぜる(振動スピーカー 1 つ)"], ["lr", "左: 耳 / 右: 振動"], ["vib", "振動だけ"], ["ear", "音だけ(速めて聴く)"]],
+  gain: [["1", "そのまま"], ["0.5", "1/2"], ["0.25", "1/4"], ["0.12", "1/8"]],
+  set: [["all", "ぜんぶ(6 つ)"], ["kids", "こども(4 つ)"]],
+  view: [["calm", "なにも出さない"], ["shake", "ゆれる絵"]],
+};
+const q = new URLSearchParams(location.search);
+const pick = (k, d) => OPTS[k].some(o => o[0] === q.get(k)) ? q.get(k) : d;
+const cfg = { out: pick("out", "mix"), gain: pick("gain", "1"), set: pick("set", "all"), view: pick("view", "calm") };
+const el = new Audio(); let url = "", raf = 0, cur = null, afterTimer = 0;
+const cache = new Map();
+
+function decode(pcm) { const b = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)); return new Int16Array(b.buffer); }
+// 帯域を制限した補間(窓をかけた sinc)で、speed 倍の速さの RATE の波形にする(いちばん大きい所を 1 に)
+function resample(src, speed) {
+  const m = src.length, r = DATA.waveRate / RATE * speed, n = Math.floor((m - 1) / r), x = new Float32Array(n);
+  let pk = 0;
+  for (let i = 0; i < n; i++) {
+    const p = i * r, k = Math.floor(p); let s = 0;
+    for (let j = k - HALF + 1; j <= k + HALF; j++) {
+      if (j < 0 || j >= m) continue;
+      const d = p - j; s += src[j] * (d === 0 ? 1 : Math.sin(Math.PI * d) / (Math.PI * d)) * (0.5 + 0.5 * Math.cos(Math.PI * d / HALF));
+    }
+    x[i] = s; pk = Math.max(pk, Math.abs(s));
+  }
+  if (pk > 0) for (let i = 0; i < n; i++) x[i] /= pk;
+  return x;
+}
+function stereoWav(L, R) {
+  const n = Math.min(L.length, R.length), buf = new ArrayBuffer(44 + 4 * n), v = new DataView(buf), fade = Math.floor(0.05 * RATE);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + 4 * n, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 2, true); v.setUint32(24, RATE, true); v.setUint32(28, RATE * 4, true);
+  v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, 4 * n, true);
+  for (let i = 0; i < n; i++) {
+    const g = AMP * Math.min(1, i / fade, (n - 1 - i) / fade);
+    v.setInt16(44 + 4 * i, Math.round(L[i] * g * 32767), true); v.setInt16(46 + 4 * i, Math.round(R[i] * g * 32767), true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+const SILENCE = URL.createObjectURL(stereoWav(new Float32Array(1600), new Float32Array(1600)));
+// 鳴らす音(出し方・耳の大きさごとに作って取っておく)
+function sound(w) {
+  const key = `${w.id}|${cfg.out}|${cfg.gain}`;
+  if (cache.has(key)) return cache.get(key);
+  if (cfg.out === "ear") {
+    const e = resample(decode(w.plain || w.vib), w.ref), u = URL.createObjectURL(stereoWav(e, e));
+    cache.set(key, u);
+    return u;
+  }
+  const v = resample(decode(w.vib), w.speed);
+  let blob;
+  if (cfg.out === "vib") blob = stereoWav(v, v);
+  else {
+    const e = resample(decode(w.ear), w.speed), g = +cfg.gain;
+    for (let k = 0; k < e.length; k++) e[k] *= g;
+    if (cfg.out === "lr") blob = stereoWav(e, v);
+    else {     // 混ぜる: 振動 + 耳。いちばん大きい所を 1 にする
+      const n = Math.min(v.length, e.length), m = new Float32Array(n);
+      let pk = 0;
+      for (let k = 0; k < n; k++) { m[k] = v[k] + e[k]; pk = Math.max(pk, Math.abs(m[k])); }
+      if (pk > 0) for (let k = 0; k < n; k++) m[k] /= pk;
+      blob = stereoWav(m, m);
+    }
+  }
+  const u = URL.createObjectURL(blob);
+  cache.set(key, u);
+  return u;
+}
+function clearCache() { for (const u of cache.values()) URL.revokeObjectURL(u); cache.clear(); }
+// 読みこんだあと、手の空いた時に音を作っておく(押してすぐ鳴るように)
+function warm() {
+  const todo = waves().filter(w => !cache.has(`${w.id}|${cfg.out}|${cfg.gain}`));
+  if (todo.length) setTimeout(() => { sound(todo[0]); warm(); }, 50);
+}
+const waves = () => DATA.waves.filter(w => cfg.set === "all" || w.kids);
+
+function show(id) { for (const s of document.querySelectorAll(".screen")) s.classList.toggle("on", s.id === id); }
+function menu() {
+  const grid = document.getElementById("grid"), list = waves();
+  grid.className = "n" + (list.length > 4 ? 6 : 4); grid.innerHTML = "";
+  for (const w of list) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "card";
+    b.innerHTML = `<span class="ic"></span><span class="nm"></span><span class="sb"></span>`;
+    b.querySelector(".ic").textContent = w.icon; b.querySelector(".nm").textContent = w.name; b.querySelector(".sb").textContent = w.sub;
+    b.addEventListener("click", () => play(w));
+    grid.append(b);
+  }
+  document.getElementById("play").classList.toggle("shake", cfg.view === "shake");
+  show("menu");
+}
+function stopSound() { el.pause(); cancelAnimationFrame(raf); cur = null; move(0); }
+function back() { clearTimeout(afterTimer); stopSound(); menu(); }
+async function play(w) {
+  stopSound(); clearTimeout(afterTimer);
+  el.src = SILENCE; el.play().catch(() => {});     // iPad で、準備のあとに鳴らせるように、押したその場で無音を鳴らしておく
+  document.getElementById("playIcon").textContent = w.icon;
+  document.getElementById("playName").textContent = w.name;
+  document.querySelector("#bar > div").style.width = "0";
+  show("play");
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  el.src = sound(w); cur = w;
+  try { await el.play(); } catch (e) { document.getElementById("msg").textContent = "鳴らせませんでした: " + e.message; back(); return; }
+  const tick = () => {
+    if (cur !== w) return;
+    const t = el.currentTime, d = el.duration || 1;
+    document.querySelector("#bar > div").style.width = `${Math.min(100, t / d * 100)}%`;
+    if (cfg.view === "shake") {
+      const a = w.env[Math.min(w.env.length - 1, Math.floor(t * (cfg.out === "ear" ? w.ref : w.speed) / DATA.frame))] || 0;
+      move(Math.pow(a, 0.6));
+    }
+    if (el.ended) { done(w); return; }
+    raf = requestAnimationFrame(tick);
+  };
+  tick();
+}
+// ゆれる絵: 強さ a(0〜1)で、地面と家を上下左右に少しずつ動かす
+function move(a) {
+  const dx = (Math.random() * 2 - 1) * 14 * a, dy = (Math.random() * 2 - 1) * 10 * a, r = (Math.random() * 2 - 1) * 2.5 * a;
+  document.getElementById("world").setAttribute("transform", `translate(${dx.toFixed(1)} ${dy.toFixed(1)})`);
+  document.getElementById("house").setAttribute("transform", `rotate(${r.toFixed(2)} 200 192)`);
+}
+function done(w) {
+  stopSound();
+  document.getElementById("afterIcon").textContent = w.icon;
+  document.getElementById("afterText").textContent = w.after;
+  show("after");
+  afterTimer = setTimeout(back, AFTER_SEC * 1000);
+}
+document.getElementById("stopBtn").addEventListener("click", back);
+document.getElementById("backBtn").addEventListener("click", back);
+
+// 係の人の設定: 左上の隅を 3 秒押すと開く
+let pressTimer = 0;
+const corner = document.getElementById("corner");
+corner.addEventListener("pointerdown", e => { e.preventDefault(); pressTimer = setTimeout(openAdmin, 3000); });
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) corner.addEventListener(ev, () => clearTimeout(pressTimer));
+function setUrl() {
+  const p = new URLSearchParams(cfg);
+  history.replaceState(null, "", "?" + p.toString());
+  document.getElementById("urlNow").textContent = "?" + p.toString();
+}
+function opts(id, key) {
+  const box = document.getElementById(id); box.innerHTML = "";
+  for (const [v, label] of OPTS[key]) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "opt"; b.textContent = label;
+    b.setAttribute("aria-pressed", cfg[key] === v);
+    b.addEventListener("click", () => {
+      cfg[key] = v; for (const o of box.children) o.setAttribute("aria-pressed", o === b);
+      if (key === "out" || key === "gain") clearCache();
+      setUrl();
+    });
+    box.append(b);
+  }
+}
+function openAdmin() {
+  back();
+  opts("optOut", "out"); opts("optGain", "gain"); opts("optSet", "set"); opts("optView", "view"); setUrl();
+  show("admin");
+}
+document.getElementById("closeAdmin").addEventListener("click", () => { menu(); warm(); });
+document.getElementById("testBtn").addEventListener("click", () => play(DATA.waves[0]));
+menu();
+warm();
+</script>
+</body>
+</html>
+"""
+
+
+def main(argv=None):
+  ap = argparse.ArgumentParser(description="揺れを体で感じる展示のページ(iPad 用)を書き出す")
+  ap.add_argument("--page", default=str(PAGE), help="波形のページ(quake_wave_view.py が書いたもの)")
+  ap.add_argument("--compare", default=str(sp.COMPARE), help="揺れを比べるページ(shake_compare.py が書いたもの)")
+  ap.add_argument("-o", "--out", default=str(OUT))
+  args = ap.parse_args(argv)
+  out = Path(args.out)
+  out.parent.mkdir(parents=True, exist_ok=True)
+  out.write_text(build(args.page, args.compare), encoding="utf-8")
+  print(f"{out} を書きました({out.stat().st_size / 1000:.0f} KB)")
+
+
+if __name__ == "__main__":
+  main()

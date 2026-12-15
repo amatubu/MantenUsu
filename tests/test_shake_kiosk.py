@@ -1,0 +1,62 @@
+# shake_kiosk.py(揺れを体で感じる展示のページ)のテスト
+import base64
+import json
+import re
+from datetime import datetime, timedelta
+
+import numpy as np
+import obspy
+
+import shake_kiosk as sk
+import speaker_test as sp
+from test_speaker_test import fake_compare
+
+
+def pcm(s):
+  return np.frombuffer(base64.b64decode(s), "<i2").astype(float)
+
+def dominant(x, a, b, rate=sp.WAVE_RATE):
+  seg = x[int(a * rate):int(b * rate)]
+  f = np.fft.rfftfreq(len(seg), 1 / rate)
+  return f[np.abs(np.fft.rfft(seg * np.hanning(len(seg)))).argmax()]
+
+
+def test_build_page(tmp_path):
+  # 比べるページの段と daily_zips の記録を切り出し、振動と耳の音(+100 Hz)を入れる
+  path = tmp_path / "compare.html"
+  fake_compare(path)
+  p_time = datetime(2025, 12, 8, 23, 15, 40, 500000)
+  def load(t0, t1):
+    # 1 分の頭から始まる 250 Hz の記録。P波から 6 Hz の揺れ
+    start = t0.replace(second=0, microsecond=0)
+    rate, n = 250.0, int((t1 - start).total_seconds() * 250) + 250
+    t = np.arange(n) / rate - (p_time - start).total_seconds()
+    x = np.where(t >= 0, 5000 * np.sin(2 * np.pi * 6 * t) * np.exp(-np.clip(t, 0, None) / 20), 0) + np.random.default_rng(2).normal(0, 2, n)
+    tr = obspy.Trace(x.astype(np.int32), {"station": "Mimatsu", "channel": "U", "sampling_rate": rate,
+                                          "starttime": obspy.UTCDateTime(start.isoformat())})
+    return obspy.Stream([tr])
+  kiosk = [("a", ("compare", (2, 0), "Mimatsu", None, 20.0), (2, 20.0, 40), True, "A", "テストの地震", "ひとこと", "せつめい"),
+           ("b", ("win", p_time, "Mimatsu", 5.0, 30.0), (2, 0.0, 40), False, "B", "とおくの じしん", "ひとこと", "せつめい")]
+  text = sk.build(compare=path, load=load, kiosk=kiosk)
+  data = json.loads(re.search(r"const DATA = (.*?);\n", text).group(1))
+  a, b = data["waves"]
+  assert [w["kids"] for w in data["waves"]] == [True, False] and a["speed"] == 2
+  rate = sp.WAVE_RATE
+  # もとの揺れは 8 Hz。振動は 2 倍速で +20 Hz → もとの波形では +10 Hz、耳は 2 倍速で +100 Hz → +50 Hz
+  assert abs(dominant(pcm(a["vib"]), 2.5, 6.5) - 18) < 1 and abs(dominant(pcm(a["ear"]), 2.5, 6.5) - 58) < 1
+  assert len(pcm(a["vib"])) == len(pcm(a["ear"])) == 20 * rate and len(a["env"]) == 20 * rate // 50
+  # daily_zips の記録(振動の高さは上げない): P波の 5 秒前から 30 秒。P波より前は静か(端と P波のすぐ前は、解析信号とフィルタの広がりがあるので除く)
+  x = pcm(b["vib"])
+  assert len(x) == 30 * rate and b["time"] == "2025-12-08 23:15:40"
+  assert np.abs(x[int(5.3 * rate):int(8 * rate)]).max() > 10 * np.abs(x[int(0.5 * rate):int(4 * rate)]).max()
+  assert abs(dominant(x, 6, 14) - 6) < 1 and b["plain"] is None
+  # 音だけ: 高さを上げない波形を、速めて聴く(地震は 40 倍速など)
+  assert a["ref"] == 40 and abs(dominant(pcm(a["plain"]), 2.5, 6.5) - 8) < 1 and '["ear", "音だけ(速めて聴く)"]' in text
+  # 設定はアドレスと、左上の隅の長押しの両方で変えられる
+  assert "URLSearchParams(location.search)" in text and "setTimeout(openAdmin, 3000)" in text
+
+
+def test_kiosk_list():
+  # ぜんぶは 6 つ、こども向けは 4 つ(発破と貨物列車を除く)
+  assert len(sk.KIOSK) == 6
+  assert [k[0] for k in sk.KIOSK if k[3]] == ["usu", "far", "express", "fireworks"]

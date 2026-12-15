@@ -1,10 +1,10 @@
 # ear_test.py
 # 耳で聴く音の試験のページ(イベント用の展示の案。TODO 60 の続き)
-#   展示では、アンプの左を振動スピーカー、右を小さなスピーカーにして、揺れと音を同時に出したい。
+#   展示では、アンプの右を振動スピーカー、左を小さなスピーカーにして、揺れと音を同時に出したい。
 #   耳で聴く音を 20〜40 倍速にすると、振動(もとの速さ〜4 倍速)と長さが合わないので、耳の音も振動と同じ速さにし、
 #   高さだけを +100・+200・+400 Hz ずらして聞こえるようにする(時間は振動とぴったり合う)。どのくらいずらすと自然に聞こえるかを試す。
 #   比べるために、速めて聴く音(地震は 40 倍速など。長さは合わない)も鳴らせる。
-#   出し方: 耳だけ(左右とも耳の音。iPhone のスピーカーで試す)/左が振動・右が耳(アンプの左に振動スピーカー、右に小さなスピーカー)/
+#   出し方: 耳だけ(左右とも耳の音。iPhone のスピーカーで試す)/左が耳・右が振動(アンプの右に振動スピーカー、左に小さなスピーカー)/
 #   振動だけ(左右とも振動の音)/振動と耳を混ぜる(左右とも同じ。振動スピーカー 1 つで、揺れを感じながら、振動スピーカーを付けた
 #   机や板から出る耳の音も聴く)。アンプ(NS-01G Pro)の音量は左右いっしょなので、耳の音の大きさはページで合わせる
 #   波形は振動スピーカーの試験のページ(speaker_test.py)と同じ所から同じように切り出す(満点の記録だけ)
@@ -21,9 +21,10 @@ from haptic_export import PAGE, load_page
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "batch_plots/quiz/ear_test.html"
-# (speaker_test.WAVES の番号, 振動の (速さ, 上げる幅 [Hz]), 速めて聴くときの速さ)
+# (speaker_test.WAVES の番号, 振動の (速さ, 上げる幅 [Hz]), 速めて聴くときの速さ[, 切り出しを変えるとき {"start": 秒, "length": 秒}])
+#   特急は揺れ始めまでを短く(約 9 秒 → 約 3 秒)、花火は始めの静かな所を長く(2 秒前から → 4 秒前から)
 EAR_WAVES = [(0, (4, 0.0), 20), (1, (4, 0.0), 20), (4, (2, 20.0), 40),
-             (6, (1, 10.0), 10), (7, (1, 10.0), 10), (5, (1, 0.0), 4)]
+             (6, (1, 10.0), 10, {"start": -8.5, "length": 24.0}), (7, (1, 10.0), 10), (5, (1, 0.0), 4, {"start": -4.0, "length": 14.0})]
 EAR_SHIFTS = [0, 100, 200, 400]     # 耳の音の、振動と同じ速さにしたあとで上げる幅 [Hz](0 はそのまま)
 
 
@@ -35,8 +36,11 @@ def build(page=PAGE, compare=sp.COMPARE):
     return sources[kind]
   cut = {"quake": sp.quake_segment, "compare": sp.compare_segment}
   waves = []
-  for idx, (vspeed, vadd), ref in EAR_WAVES:
+  for idx, (vspeed, vadd), ref, *change in EAR_WAVES:
     kind, key, station, name, length, *opts = sp.WAVES[idx]
+    if change:
+      opts = [dict(opts[0] if opts else {}, **{k: v for k, v in change[0].items() if k != "length"})]
+      length = change[0].get("length", length)
     time, seg = cut[kind](*source(kind), key, station, length, *opts)
     x = seg["x"]
     enc = lambda shift: sp.encode_wave(sp.freq_shift(x, shift / vspeed) if shift else x)[0]
@@ -69,7 +73,7 @@ canvas { width: 100%; height: 70px; background: #f4f4f2; border-radius: 8px; dis
 </head>
 <body>
 <h1>耳で聴く音の試験</h1>
-<p class="note">展示で、アンプの左に振動スピーカー、右に小さなスピーカーをつなぎ、揺れと音を同時に出すための試験です。耳の音を速めると振動と長さが合わないので、振動と同じ速さのまま高さだけを上げて、聞こえるようにします。どのくらい上げると自然に聞こえるかを比べてください。「速めて(参考)」は、これまでの聴き方です(長さは振動と合いません)。</p>
+<p class="note">展示で、アンプの右に振動スピーカー、左に小さなスピーカーをつなぎ、揺れと音を同時に出すための試験です。耳の音を速めると振動と長さが合わないので、振動と同じ速さのまま高さだけを上げて、聞こえるようにします。どのくらい上げると自然に聞こえるかを比べてください。「速めて(参考)」は、これまでの聴き方です(長さは振動と合いません)。</p>
 <div id="status"><span id="msg">止まっています</span><button id="stop" type="button">■ 止める</button></div>
 <h2>耳の音</h2>
 <div class="seg" id="earSeg"></div>
@@ -84,9 +88,9 @@ canvas { width: 100%; height: 70px; background: #f4f4f2; border-radius: 8px; dis
 <script>
 const DATA = __DATA__;
 const RATE = 16000, AMP = 0.7, HALF = 8;
-const OUTS = [["ear", "耳だけ(左右とも)"], ["lr", "左: 振動 / 右: 耳"], ["mix", "振動と耳を混ぜる"], ["vib", "振動だけ(左右とも)"]];
+const OUTS = [["ear", "耳だけ(左右とも)"], ["lr", "左: 耳 / 右: 振動"], ["mix", "振動と耳を混ぜる"], ["vib", "振動だけ(左右とも)"]];
 const OUT_NOTES = { ear: "iPhone のスピーカーやイヤホンで、耳の音だけを聴きます。",
-  lr: "アンプの左に振動スピーカー、右に小さなスピーカーをつないで、揺れと音を同時に出します。",
+  lr: "アンプの右に振動スピーカー、左に小さなスピーカーをつないで、揺れと音を同時に出します。",
   mix: "振動と耳の音を混ぜて、左右とも同じ音にします。振動スピーカー 1 つで、揺れを感じながら、振動スピーカーを付けた机や板から出る耳の音も聴きます。",
   vib: "振動スピーカーの音だけです(左右とも同じ)。" };
 let ear = 1, out = "mix", earGain = 1, cur = null;
@@ -130,7 +134,7 @@ function sound(w) {
   if (out === "ear" || isRef()) return { blob: stereoWav(e, e), speed };
   for (let k = 0; k < e.length; k++) e[k] *= earGain;
   const v = vib();
-  if (out === "lr") return { blob: stereoWav(v, e), speed };
+  if (out === "lr") return { blob: stereoWav(e, v), speed };
   // 混ぜる: 振動 + 耳(耳の大きさをかけたもの)。いちばん大きい所を 1 にする
   const n = Math.min(v.length, e.length), m = new Float32Array(n);
   let pk = 0;
