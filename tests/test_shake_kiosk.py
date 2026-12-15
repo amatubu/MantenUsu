@@ -41,6 +41,7 @@ def test_build_page(tmp_path):
   data = json.loads(re.search(r"const DATA = (.*?);\n", text).group(1))
   a, b = data["waves"]
   assert [w["kids"] for w in data["waves"]] == [True, False] and a["speed"] == 2
+  assert a["all"] == {"name": "テストの地震", "sub": "ひとこと", "after": "せつめい"}     # ADULT に無い id は、こどもの言葉のまま
   rate = sp.WAVE_RATE
   # もとの揺れは 8 Hz。振動は 2 倍速で +20 Hz → もとの波形では +10 Hz、耳は 2 倍速で +100 Hz → +50 Hz
   assert abs(dominant(pcm(a["vib"]), 2.5, 6.5) - 18) < 1 and abs(dominant(pcm(a["ear"]), 2.5, 6.5) - 58) < 1
@@ -60,3 +61,13 @@ def test_kiosk_list():
   # ぜんぶは 6 つ、こども向けは 4 つ(発破と貨物列車を除く)
   assert len(sk.KIOSK) == 6
   assert [k[0] for k in sk.KIOSK if k[3]] == ["usu", "far", "express", "fireworks"]
+  # 「ぜんぶ」は中学生以上向けの言葉(すべての揺れにある)
+  assert set(sk.ADULT) == {k[0] for k in sk.KIOSK} and all(len(v) == 3 and all(v) for v in sk.ADULT.values())
+
+
+def test_service_worker():
+  # オフライン用: ページを取っておき、つながらないときは取っておいたページを出す。版が変わると古い取っておきを消す
+  js = sk.service_worker("shake_kiosk.html", "abc123")
+  assert 'const PAGE = "shake_kiosk.html", CACHE = "shake-kiosk-" + "abc123";' in js
+  assert "cache.match(PAGE)" in js and "caches.delete(k)" in js and "__" not in js
+  assert 'navigator.serviceWorker.register("x_sw.js")' in sk.PAGE_HTML.replace("__SW__", '"x_sw.js"')

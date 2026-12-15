@@ -5,14 +5,17 @@
 #   左に耳の音・右に振動を分けて出す(小さなスピーカーを足したとき)。どちらも ear_test.py で試して決めた(2026-12-14)
 #   音だけ(振動スピーカーを使わないとき): これまでの聴き方で、速めて鳴らす(地震・発破は 20 倍速、遠くの地震は 40 倍速、
 #   列車は 10 倍速、花火は 4 倍速。ear_test.py の「速めて(参考)」と同じ)
-#   ボタンの組: ぜんぶ(6 つ)/こども(4 つ。発破と貨物列車を除く)
+#   ボタンの組: ぜんぶ(6 つ。中学生以上向けの言葉)/こども(4 つ。発破と貨物列車を除く。ひらがなの言葉)
 #   鳴っている間の画面: なにも出さない(「からだで かんじてみよう」と残りの時間だけ)/ゆれる絵(家と地面の絵が揺れの強さで揺れる)
 #   係の人の設定: ページのアドレス(?out=mix&set=kids&view=shake&gain=1)か、左上の隅を 3 秒押して開く設定の画面
 #     out ... mix(混ぜる)・lr(左: 耳 / 右: 振動)・vib(振動だけ)・ear(音だけ。速めて聴く)、set ... all・kids、view ... calm・shake、gain ... 耳の音の大きさ
+#   オフライン: ページの横に Service Worker(<ページの名前>_sw.js)を書き、一度開いたあとはネットにつながなくても開けるようにする
+#   (https のサーバーか localhost のときだけ働く)。ページを作り直すと Service Worker の版も変わり、次につながったときに新しいページに入れ替わる
 #   波形は満点の記録だけを使う。有珠山の地震・発破は波形のページ、列車・花火は揺れを比べるページ(speaker_test.py と同じ)、
 #   遠くの地震(青森県東方沖 2025-12-08、洞爺湖町 震度 4)は daily_zips から読む
 # 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/shake_kiosk.html]
 import argparse
+import hashlib
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -35,14 +38,21 @@ FAR_P = datetime(2025, 12, 8, 23, 15, 40, 950000)
 #           ("win", P波の時刻, 拠点, P波の何秒前から, 長さ) ... daily_zips
 #   有珠山の地震・発破は 1 回で終わるので、切り出しを 12 秒から 20 秒にのばす(4 倍速で 5 秒)。
 #   発破は、三松は前後の雑音(車など)が大きいので、立ち上がりのはっきりした北大にする
+# 有珠山の絵: 🌋 だと噴火しているように見えるので、煙の無いふつうの山(頂上が低くでこぼこした有珠山と、手前の洞爺湖)を描く
+USU_ICON = ('<svg viewBox="0 0 120 84" aria-hidden="true">'
+            '<path d="M4 70 C22 62 34 44 44 30 L50 24 L56 27 L62 20 L69 25 L76 24 C86 38 98 60 116 70 Z" fill="#6f9a57"/>'
+            '<path d="M44 30 L50 24 L56 27 L62 20 L69 25 L76 24 C73 31 66 34 60 33 C54 34 48 34 44 30 Z" fill="#9b8b73"/>'
+            '<path d="M24 58 C34 54 40 48 46 40 M92 58 C84 52 80 46 76 38" stroke="#5a8446" stroke-width="2" fill="none"/>'
+            '<path d="M0 70 H120 V84 H0 Z" fill="#6aa7d8"/>'
+            '<path d="M14 76 H40 M62 79 H96" stroke="#d7ebf8" stroke-width="2" stroke-linecap="round"/></svg>')
 KIOSK = [
-  ("usu", ("quake", 17, "Mimatsu", 4.0, 20.0), (4, 0.0, 20), True, "🌋", "うすざんの じしん",
+  ("usu", ("quake", 17, "Mimatsu", 4.0, 20.0), (4, 0.0, 20), True, USU_ICON, "うすざんの じしん",
    "うすざんの したで おきた ちいさな じしん", "ちかくで おきた じしんは、ガタッと きて すぐに おさまるよ。"),
   ("far", ("win", FAR_P, "Mimatsu", 5.0, 85.0), (2, 20.0, 40), True, "🌏", "とおくの じしん",
    "あおもりけんの おきで おきた おおきな じしん", "さいしょに コトコト、すこし してから ユサユサ。とおくの じしんは、ゆれが ながく つづくよ。"
    "(2025ねん12がつ8にち。とうやこちょうは しんど4)"),
   ("blast", ("quake", 20, "Hokudai", 4.0, 20.0), (4, 0.0, 20), False, "💥", "はっぱ",
-   "こうじで いわを くだく ばくはつ", "こうじの ばくはつでも、じしんと にた ゆれが じめんを つたわるよ。"),
+   "いしきりばで いわを くだく ばくはつ", "いしきりばの ばくはつでも、じしんと にた ゆれが じめんを つたわるよ。"),
   ("express", ("compare", (3, 0), "Bamba", {"start": -8.5, "band": (2.0, 80.0)}, 24.0), (1, 10.0, 10), True, "🚄", "とっきゅう",
    "とうやの えきを とおる とっきゅう", "ガタン ゴトン。しゃりんが とおる たびに、きまった リズムで ゆれるよ。"),
   ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, "🚃", "かもつれっしゃ",
@@ -50,6 +60,21 @@ KIOSK = [
   ("fireworks", ("compare", (5, 0), "Hokudai", {"start": -4.0, "band": (2.0, 80.0)}, 14.0), (1, 0.0, 4), True, "🎆", "はなび",
    "とうやこの はなび", "はなびの おとが そらを つたわって、じめんを ゆらすよ。"),
 ]
+# 「ぜんぶ」の組(中学生以上向け)の言葉: id → (名前, ひとこと(2 行目に日付など), 鳴ったあとの説明)。「こども」の組は KIOSK のひらがなの言葉
+ADULT = {
+  "usu": ("有珠山の地震", "有珠山の下で起きた小さな地震\nM1.2・2026年5月20日",
+          "震源が近いので P波と S波がほぼ続けて届き、ガツンと揺れてすぐにおさまります。実際は人が感じないほど小さな揺れを、強めて 4 倍速にしています。"),
+  "far": ("遠くの地震", "青森県東方沖の地震\n2025年12月8日・洞爺湖町で震度4",
+          "はじめに P波で小さく揺れ、約 25 秒後に S波で大きく揺れます。震源が遠いほど P波と S波の間が長くなり、揺れも長く続きます(2 倍速)。"),
+  "blast": ("発破", "採石場で石を切り出す発破\n2026年6月23日",
+            "人工の振動でも、地震と同じように P波・S波が地面を伝わります。地震計では、地震と見分けにくいことがあります(4 倍速)。"),
+  "express": ("JR の特急", "洞爺駅の近くを通る特急\n2026年1月7日",
+              "車輪がレールの継ぎ目などを通るたびに揺れるので、規則的なリズムが感じられます(実際の速さ)。"),
+  "freight": ("JR の貨物列車", "長い編成の貨物列車\n2026年1月15日",
+              "編成が長く重いので、揺れが長く続きます(実際の速さ)。"),
+  "fireworks": ("洞爺湖の花火", "洞爺湖で打ちあがる花火 1 発\n2026年6月27日",
+                "花火の音(空気の振動)が湖を越えて届き、地面を揺らして地震計に記録されます(実際の速さ)。"),
+}
 
 
 # 波形のページの地震 no の拠点を、P波の lead 秒前から length 秒(WAVE_RATE)。戻り値 ... (時刻の文字列, 波形)
@@ -78,7 +103,7 @@ def default_load(t0, t1):
   return load_stream(t0, t1)
 
 
-def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None):
+def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.stem + "_sw.js"):
   kiosk = KIOSK if kiosk is None else kiosk
   sources = {}
   def source(kind):
@@ -101,12 +126,46 @@ def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None):
       raise ValueError(f"{name}: 波形が短すぎます({len(x) / sp.WAVE_RATE:.1f} 秒 < {length} 秒)")
     enc = lambda shift: sp.encode_wave(sp.freq_shift(x, shift / vspeed) if shift else x)[0]
     frames = np.abs(x[:len(x) // 50 * 50]).reshape(-1, 50).max(axis=1)     # 0.05 秒ごとの揺れの大きさ(ゆれる絵に使う)
+    an, asub, aafter = ADULT.get(wid, (name, sub, after))
     waves.append({"id": wid, "kids": kids, "icon": icon, "name": name, "sub": sub, "after": after, "time": time,
+                  "all": {"name": an, "sub": asub, "after": aafter},
                   "length": length, "speed": vspeed, "ref": ref, "vib": enc(vadd), "ear": enc(EAR_SHIFT),
                   "plain": enc(0) if vadd else None,     # 音だけで速めて聴く波形(振動の波形が高さを上げていないときはそれを使う)
                   "env": [round(float(a), 3) for a in frames / frames.max()]})
   data = {"waveRate": sp.WAVE_RATE, "frame": 50 / sp.WAVE_RATE, "waves": waves}
-  return PAGE_HTML.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+  return PAGE_HTML.replace("__SW__", json.dumps(sw)).replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+
+
+# Service Worker: ページを取っておき、つながらないとき(3 秒待っても返事がないときも)は取っておいたページを出す。
+#   アドレスの ?out=... は無視して同じページを出す。version はページの中身から作り、ページを作り直すと古い取っておきを消す
+def service_worker(page_name, version):
+  return SW_JS.replace("__PAGE__", json.dumps(page_name)).replace("__VERSION__", json.dumps(version))
+
+
+SW_JS = r"""// 揺れを体で感じる展示のページを、オフラインでも開けるようにする(shake_kiosk.py が書いたもの)
+const PAGE = __PAGE__, CACHE = "shake-kiosk-" + __VERSION__;
+self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.add(PAGE)).then(() => self.skipWaiting())); });
+self.addEventListener("activate", e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("shake-kiosk-") && k !== CACHE).map(k => caches.delete(k))))
+    .then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || !url.pathname.endsWith("/" + PAGE)) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await Promise.race([fetch(e.request), new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), 3000))]);
+      if (res.ok) { await cache.put(PAGE, res.clone()); return res; }
+      throw new Error(res.status);
+    } catch (err) {
+      const hit = await cache.match(PAGE);
+      if (hit) return hit;
+      throw err;
+    }
+  })());
+});
+"""
 
 
 PAGE_HTML = r"""<!DOCTYPE html>
@@ -132,8 +191,9 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
   padding: 18px 12px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; font: inherit; color: inherit; }
 .card:active { transform: translateY(3px); box-shadow: 0 1px 0 #e2d6bd; }
 .card .ic { font-size: clamp(56px, 9vw, 92px); line-height: 1.1; }
+.ic svg, #playIcon svg, #afterIcon svg { width: 1.3em; height: 0.92em; vertical-align: middle; }
 .card .nm { font-size: clamp(22px, 3vw, 32px); font-weight: 700; }
-.card .sb { font-size: clamp(13px, 1.6vw, 17px); color: #666; }
+.card .sb { font-size: clamp(13px, 1.6vw, 17px); color: #666; white-space: pre-line; text-align: center; line-height: 1.45; }
 #grid.n4 .card .ic { font-size: clamp(72px, 12vw, 120px); }
 .foot { font-size: 14px; color: #888; margin-top: 18px; }
 #playIcon { font-size: 80px; } #playName { font-size: clamp(28px, 4vw, 40px); font-weight: 700; margin: 6px 0 2px; }
@@ -157,10 +217,10 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
 <body>
 <div id="corner"></div>
 <section class="screen on" id="menu">
-  <h1>ゆれを からだで かんじてみよう</h1>
-  <p class="lead">えを おして、いたに てを おいてね</p>
+  <h1 id="title">ゆれを からだで かんじてみよう</h1>
+  <p class="lead" id="lead">えを おして、いたに てを おいてね</p>
   <div id="grid"></div>
-  <p class="foot">ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。</p>
+  <p class="foot" id="foot">ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。</p>
   <p id="msg"></p>
 </section>
 <section class="screen" id="play">
@@ -199,6 +259,7 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
   <h2>ボタン</h2><div class="row" id="optSet"></div>
   <h2>鳴っている間の画面</h2><div class="row" id="optView"></div>
   <h2>ためしに鳴らす</h2><div class="row"><button class="opt" id="testBtn" type="button">うすざんの じしんを鳴らす</button></div>
+  <p id="offline"></p>
   <p>設定はページのアドレスに入ります(例: <code id="urlNow"></code>)。この設定のアドレスでホーム画面に追加しておくと、そのアイコンから同じ設定で開けます。<br>
   展示の間は「アクセスガイド」(設定 → アクセシビリティ → アクセスガイド)で、このページから出られないようにしてください。自動ロックは「なし」にしておきます。<br>
   音量は、アンプのつまみを振動に合わせて決め、iPad の音量は最大にしておきます。</p>
@@ -213,6 +274,15 @@ const OPTS = {
   set: [["all", "ぜんぶ(6 つ)"], ["kids", "こども(4 つ)"]],
   view: [["calm", "なにも出さない"], ["shake", "ゆれる絵"]],
 };
+// 画面の言葉: こども(ひらがな)/ぜんぶ(中学生以上向け)
+const WORDS = {
+  kids: { title: "ゆれを からだで かんじてみよう", lead: "えを おして、いたに てを おいてね", cue: "からだで かんじてみよう",
+    foot: "ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。" },
+  all: { title: "揺れを体で感じてみよう", lead: "ボタンを押して、板に手を置いてください", cue: "体で感じてみよう",
+    foot: "有珠山のまわりの「満点地震計」の記録です。体で感じやすいように、揺れを強め、地震・発破は速めています。" },
+};
+const words = () => WORDS[cfg.set];
+const txt = w => cfg.set === "kids" ? w : w.all;     // 揺れごとの名前・ひとこと・説明
 const q = new URLSearchParams(location.search);
 const pick = (k, d) => OPTS[k].some(o => o[0] === q.get(k)) ? q.get(k) : d;
 const cfg = { out: pick("out", "mix"), gain: pick("gain", "1"), set: pick("set", "all"), view: pick("view", "calm") };
@@ -284,6 +354,8 @@ function warm() {
 }
 const waves = () => DATA.waves.filter(w => cfg.set === "all" || w.kids);
 
+// 絵: 絵文字はそのまま、有珠山だけはこのページの中の SVG
+function setIcon(e, icon) { if (icon.startsWith("<svg")) e.innerHTML = icon; else e.textContent = icon; }
 function show(id) { for (const s of document.querySelectorAll(".screen")) s.classList.toggle("on", s.id === id); }
 function menu() {
   const grid = document.getElementById("grid"), list = waves();
@@ -291,11 +363,14 @@ function menu() {
   for (const w of list) {
     const b = document.createElement("button"); b.type = "button"; b.className = "card";
     b.innerHTML = `<span class="ic"></span><span class="nm"></span><span class="sb"></span>`;
-    b.querySelector(".ic").textContent = w.icon; b.querySelector(".nm").textContent = w.name; b.querySelector(".sb").textContent = w.sub;
+    setIcon(b.querySelector(".ic"), w.icon); b.querySelector(".nm").textContent = txt(w).name; b.querySelector(".sb").textContent = txt(w).sub;
     b.addEventListener("click", () => play(w));
     grid.append(b);
   }
   document.getElementById("play").classList.toggle("shake", cfg.view === "shake");
+  const t = words();
+  for (const k of ["title", "lead", "foot", "cue"]) document.getElementById(k).textContent = t[k];
+  document.title = t.title;
   show("menu");
 }
 function stopSound() { el.pause(); cancelAnimationFrame(raf); cur = null; move(0); }
@@ -303,8 +378,8 @@ function back() { clearTimeout(afterTimer); stopSound(); menu(); }
 async function play(w) {
   stopSound(); clearTimeout(afterTimer);
   el.src = SILENCE; el.play().catch(() => {});     // iPad で、準備のあとに鳴らせるように、押したその場で無音を鳴らしておく
-  document.getElementById("playIcon").textContent = w.icon;
-  document.getElementById("playName").textContent = w.name;
+  setIcon(document.getElementById("playIcon"), w.icon);
+  document.getElementById("playName").textContent = txt(w).name;
   document.querySelector("#bar > div").style.width = "0";
   show("play");
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
@@ -331,8 +406,8 @@ function move(a) {
 }
 function done(w) {
   stopSound();
-  document.getElementById("afterIcon").textContent = w.icon;
-  document.getElementById("afterText").textContent = w.after;
+  setIcon(document.getElementById("afterIcon"), w.icon);
+  document.getElementById("afterText").textContent = txt(w).after;
   show("after");
   afterTimer = setTimeout(back, AFTER_SEC * 1000);
 }
@@ -365,10 +440,15 @@ function opts(id, key) {
 function openAdmin() {
   back();
   opts("optOut", "out"); opts("optGain", "gain"); opts("optSet", "set"); opts("optView", "view"); setUrl();
+  document.getElementById("offline").textContent = navigator.serviceWorker && navigator.serviceWorker.controller
+    ? "オフライン: このページは取っておいてあるので、ネットにつながらなくても開けます。"
+    : "オフライン: まだ取っておいてありません(https のサーバーで一度開いたあと、もう一度開くと取っておかれます)。";
   show("admin");
 }
 document.getElementById("closeAdmin").addEventListener("click", () => { menu(); warm(); });
 document.getElementById("testBtn").addEventListener("click", () => play(DATA.waves[0]));
+// オフラインでも開けるようにする(https か localhost のとき)
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register(__SW__).catch(() => {});
 menu();
 warm();
 </script>
@@ -385,8 +465,11 @@ def main(argv=None):
   args = ap.parse_args(argv)
   out = Path(args.out)
   out.parent.mkdir(parents=True, exist_ok=True)
-  out.write_text(build(args.page, args.compare), encoding="utf-8")
-  print(f"{out} を書きました({out.stat().st_size / 1000:.0f} KB)")
+  sw = out.parent / (out.stem + "_sw.js")
+  text = build(args.page, args.compare, sw=sw.name)
+  out.write_text(text, encoding="utf-8")
+  sw.write_text(service_worker(out.name, hashlib.sha1(text.encode()).hexdigest()[:10]), encoding="utf-8")
+  print(f"{out} を書きました({out.stat().st_size / 1000:.0f} KB)。オフライン用: {sw.name}(ページと同じ所に上げる)")
 
 
 if __name__ == "__main__":
