@@ -57,6 +57,53 @@ USU_ICON = ('<svg viewBox="0 0 120 84" aria-hidden="true">'
             '<path d="M24 58 C34 54 40 48 46 40 M92 58 C84 52 80 46 76 38" stroke="#5a8446" stroke-width="2" fill="none"/>'
             '<path d="M0 70 H120 V84 H0 Z" fill="#6aa7d8"/>'
             '<path d="M14 76 H40 M62 79 H96" stroke="#d7ebf8" stroke-width="2" stroke-linecap="round"/></svg>')
+# 貨物列車の絵: 🚃 だと客車に見え、パンタグラフもある(室蘭本線のこの区間は電化されていない)ので、ディーゼル機関車(DF200 のように赤と灰色の
+#   塗り分け・前後の運転台・横のルーバー・2 軸の台車 3 つ)がコンテナの貨車を引く絵を描く
+FREIGHT_ICON = ('<svg viewBox="0 18 120 60" style="width:1.8em;height:0.9em" aria-hidden="true">'
+                '<path d="M0 65.7 H120" stroke="#8a7a66" stroke-width="2"/>'
+                '<path d="M2 58 V41 L7 31 H65 L70 41 V58 Z" fill="#9b9ea3"/>'
+                '<path d="M2 52 V41 L7 31 H40 L26 52 Z" fill="#d8402f"/>'
+                '<path d="M58 31 H65 L70 41 V52 H50 Z" fill="#d8402f"/>'
+                '<path d="M7 31 H65" stroke="#c7c9cc" stroke-width="2"/>'
+                '<path d="M3.5 40 L7.5 33 H13 V40 Z" fill="#2f3540"/>'
+                '<path d="M68.5 40 L64.5 33 H59 V40 Z" fill="#2f3540"/>'
+                '<rect x="15" y="34" width="5" height="6" fill="#2f3540"/>'
+                '<g fill="#3c3f44"><rect x="30" y="35" width="7" height="11"/><rect x="39" y="35" width="7" height="11"/><rect x="48" y="35" width="6" height="11"/></g>'
+                '<path d="M30 38 H54 M30 41 H54 M30 44 H54" stroke="#6b6f75" stroke-width="0.8"/>'
+                '<rect x="2" y="52" width="68" height="6" fill="#b9bcc0"/>'
+                '<circle cx="4.5" cy="49" r="1.4" fill="#ffd25a"/>'
+                '<rect x="2" y="58" width="68" height="3" fill="#4a4a4a"/>'
+                '<g fill="#2b2b2b"><circle cx="11.6" cy="62.8" r="1.9"/><circle cx="16.4" cy="62.8" r="1.9"/><circle cx="33.6" cy="62.8" r="1.9"/><circle cx="38.4" cy="62.8" r="1.9"/><circle cx="55.6" cy="62.8" r="1.9"/><circle cx="60.4" cy="62.8" r="1.9"/><circle cx="81.6" cy="62.8" r="1.9"/><circle cx="86.4" cy="62.8" r="1.9"/><circle cx="105.6" cy="62.8" r="1.9"/><circle cx="110.4" cy="62.8" r="1.9"/></g>'
+                '<rect x="70" y="58" width="4" height="2" fill="#555"/>'
+                '<rect x="73" y="57" width="46" height="4" fill="#4a4a4a"/>'
+                '<rect x="74" y="40" width="21" height="17" fill="#6aa24a"/>'
+                '<rect x="97" y="40" width="21" height="17" fill="#4a7fc1"/>'
+                '<path d="M80 42 V55 M85 42 V55 M90 42 V55" stroke="#4f8236" stroke-width="1.4"/>'
+                '<path d="M103 42 V55 M108 42 V55 M113 42 V55" stroke="#3a6699" stroke-width="1.4"/>'
+                '</svg>')
+# 特急の絵: 🚄 だと新幹線に見えるので、この区間を走るディーゼルの特急(北斗。銀色の車体・高い運転台の斜めの窓・前の黄色い扉・
+#   下の紫の帯と前の紫の斜めの線)を 2 両描く
+EXPRESS_ICON = ('<svg viewBox="0 18 120 60" style="width:1.8em;height:0.9em" aria-hidden="true">'
+                '<path d="M0 65.7 H120" stroke="#8a7a66" stroke-width="2"/>'
+                '<path d="M2 61 V47 L7 40 L17 30 H70 V61 Z" fill="#d9dcdf" stroke="#a9aeb4" stroke-width="1"/>'
+                '<path d="M7 40 L17 30.5 H23 V40 Z" fill="#2f3540"/>'
+                '<path d="M2 61 V47 L7 40 H9.5 V61 Z" fill="#f0cf1e"/>'
+                '<rect x="3.5" y="45" width="4" height="5" fill="#2f3540"/>'
+                '<rect x="26" y="36" width="40" height="6" fill="#3a4048"/>'
+                '<path d="M28 36 V42 M36 36 V42 M44 36 V42 M52 36 V42 M60 36 V42" stroke="#d9dcdf" stroke-width="1.2"/>'
+                '<path d="M14 61 L24 50 H70 V53.5 H26 L18.5 61 Z" fill="#6a3aa8"/>'
+                '<rect x="2" y="56" width="68" height="5" fill="#6a3aa8"/>'
+                '<circle cx="12" cy="49" r="1.5" fill="#ffd25a"/>'
+                '<path d="M17 30 H70" stroke="#c4c7cb" stroke-width="1.6"/>'
+                '<rect x="70" y="34" width="4" height="24" fill="#555"/>'
+                '<rect x="74" y="30" width="46" height="31" fill="#d9dcdf" stroke="#a9aeb4" stroke-width="1"/>'
+                '<path d="M74 30 H120" stroke="#c4c7cb" stroke-width="1.6"/>'
+                '<rect x="78" y="36" width="42" height="6" fill="#3a4048"/>'
+                '<path d="M86 36 V42 M94 36 V42 M102 36 V42 M110 36 V42" stroke="#d9dcdf" stroke-width="1.2"/>'
+                '<rect x="74" y="50" width="46" height="3.5" fill="#6a3aa8"/>'
+                '<rect x="74" y="56" width="46" height="5" fill="#6a3aa8"/>'
+                '<g fill="#2b2b2b"><circle cx="15.6" cy="62.8" r="1.9"/><circle cx="20.4" cy="62.8" r="1.9"/><circle cx="53.6" cy="62.8" r="1.9"/><circle cx="58.4" cy="62.8" r="1.9"/><circle cx="85.6" cy="62.8" r="1.9"/><circle cx="90.4" cy="62.8" r="1.9"/></g>'
+                '</svg>')
 KIOSK = [
   ("usu", ("quake", 17, "Mimatsu", 4.0, 20.0), (4, 0.0, 20), True, USU_ICON, "うすざんの じしん",
    "うすざんの したで おきた ちいさな じしん", "ちかくで おきた じしんは、ガタッと きて すぐに おさまるよ。"),
@@ -65,9 +112,9 @@ KIOSK = [
    "(2025ねん12がつ8にち。とうやこちょうは しんど4)"),
   ("blast", ("quake", 20, "Hokudai", 4.0, 20.0), (4, 0.0, 20), False, "💥", "はっぱ",
    "いしきりばで いわを くだく ばくはつ", "いしきりばの ばくはつでも、じしんと にた ゆれが じめんを つたわるよ。"),
-  ("express", ("compare", (3, 0), "Bamba", {"start": -8.5, "band": (2.0, 80.0)}, 24.0), (1, 10.0, 10), True, "🚄", "とっきゅう",
+  ("express", ("compare", (3, 0), "Bamba", {"start": -8.5, "band": (2.0, 80.0)}, 24.0), (1, 10.0, 10), True, EXPRESS_ICON, "とっきゅう",
    "とうやの えきを とおる とっきゅう", "ガタン ゴトン。しゃりんが とおる たびに、きまった リズムで ゆれるよ。"),
-  ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, "🚃", "かもつれっしゃ",
+  ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, FREIGHT_ICON, "かもつれっしゃ",
    "にもつを はこぶ ながい れっしゃ", "ながい れっしゃは、ゆれも ながく つづくよ。"),
   ("fireworks", ("show", (datetime(2026, 6, 27, 20, 59, 50), datetime(2026, 6, 27, 21, 5, 30)), "Hokudai",
                  {"tame": {"power": 0.5, "knee": 3.0, "gate": 3.0, "floor": 0.1}}, 0), (10, 0.0, 10), True, "🎆", "はなび",
