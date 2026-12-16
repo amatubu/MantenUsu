@@ -5,23 +5,31 @@
 #   つないだ線にする)。記録紙のような格子(縦の線は揺れ始めから 2 秒ごと、横の線は 15 mm ごと。格子の厚さいっぱい。浮く所が無いように)
 #   で支える。波形は前の面に色を変えて刷る(AMS のモディファイア)
 #   形は立方体に近く、3 つの寸法を少しずつ変える(箱の中の響きが重ならないように)
-#   部品は 2 つ: 箱(前の板・格子・まわりの壁が 1 つ。前を下にして刷る)と、後ろのふた(差し込む縁つき)
-#   ユニットは後ろの口から入れ、前の板の裏(浅いくぼみで位置を合わせる)に 4×8 のタッピングネジで留める(ネジは表に出ない)
-#   ふたは、縁を箱の口に差し込み、箱の側面から 4 本のタッピングネジで留める。ケーブルはふたの穴から出す
+#   部品は 2 つ: 箱(前の板・格子・まわりの壁が 1 つ。前を下にして刷る)と、後ろのふた(位置を合わせる低い縁つきの板)
+#   ユニットは後ろの口から入れ、前の板の裏(浅いくぼみで位置を合わせる)に M3×10 のネジで留める(ネジは表に出ない)。ネジは前の板の裏に
+#   はんだごてで埋めた M3 の熱圧入インサートに入れる(何度付け外ししてもゆるまない。前の板の厚さは変わらない)
+#   ふたは、縁を箱の口に差し込み、裏から 4 本の M3×10 のネジで、箱の中の 4 つの角の柱に留める(柱の上の面にもインサートを縦に
+#   埋める。8 つのインサートが、みな箱を前を下にして置いたまま上から入れられる)。柱は口から 15 mm の所までで、その下は 45° の
+#   斜めで壁につなぐ(前を下にして刷るときに支えが要らない。ユニットは柱の間を通る)。ふたに赤と黒のスピーカー端子
+#   (バインディングポスト。アンプの出力と同じ形。M4 の軸、頭 φ12 mm)を 2 本付ける。中でユニットの +・− とつなぎ、外はネジで締めるかバナナプラグ
+#   壁は 6 mm、外の上下左右の長い角は半径 10 mm で丸める(前と後ろの面は平ら)。この 3 つは、外のモデル(MakerWorld の 4 インチの
+#   スピーカーの箱。CC BY)を見て取り入れた
 #   寸法はユニットの取扱説明書(外形 107 mm 角、取り付け穴 4-φ5 が φ116 の円の上、コーンの縁 φ93.2、奥行き 48.2 mm)
-#   中の容量は約 1.85 L(ふたの縁とユニットの分を引いた見込み)。耳の音(100 Hz より上)には十分
-# 使い方: python3 scripts/speaker_box.py(batch_plots/speaker_box/ に STL 2 つと図を書く)。形を変えるときは、下の数字を変える
+#   中の容量は約 1.7 L(ふたの縁とユニットの分を引いた見込み)。耳の音(100 Hz より上)には十分
+# 使い方: python3 scripts/speaker_box.py(batch_plots/speaker_box/ に箱とふたの STL、色の波形の STL、インサートの練習の板の STL
+#   (insert_test.stl)と図を書く)。形を変えるときは、下の数字を変える
 import math
 from pathlib import Path
 
 import numpy as np
-from manifold3d import CrossSection, Manifold, OpType
+from manifold3d import CrossSection, JoinType, Manifold, OpType
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parent / "batch_plots/speaker_box"
-IN_W, IN_H = 135.0, 125.0   # 中の幅・高さ(ユニットの 107 mm 角が口から入る)
-WALL = 4.0          # まわりの壁
-OUT_W, OUT_H = IN_W + 2 * WALL, IN_H + 2 * WALL
+WALL = 6.0          # まわりの壁(厚くして箱の板を鳴りにくくする。外形は 4 mm のときの 143 × 133 mm のまま)
+OUT_W, OUT_H = 143.0, 133.0
+IN_W, IN_H = OUT_W - 2 * WALL, OUT_H - 2 * WALL   # 中の幅・高さ(ユニットの 107 mm 角が口から入る)
+CORNER = 10.0       # 外の上下左右の長い角の丸み(前と後ろの面は平ら)
 GRILLE = 3.0        # 前の格子の厚さ(子どもが押しても曲がらないように)
 BAFFLE = 8.0        # 前の板の厚さ(格子の後ろ)
 FRONT = GRILLE + BAFFLE
@@ -31,8 +39,10 @@ WINDOW = 95.0       # 前の窓(コーンの縁 φ93.2 より少し大きく)
 POCKET = 108.0      # ユニットの枠を受けるくぼみ(107 mm 角 + すき間)
 POCKET_D = 1.0
 PCD = 116.0         # ユニットの取り付け穴の円
-PILOT = 3.4         # 4 mm のタッピングネジの下穴
-PILOT_D = 6.0       # 下穴の深さ(格子の側に 2 mm 残す)
+INSERT = 4.5        # M3 の熱圧入インサート(長さ 5 mm・外径 5 mm)の下穴(外径より 0.5 mm 小さく)。はんだごてで押し込む。何度付け外ししてもゆるまない
+INSERT_D = 6.0      # その深さ(前の板の裏から)
+SCREW_D = 9.0       # ユニットのネジの逃げの深さ(前の板の裏から。M3×10 がインサートを抜けた先が当たらないように。表の面までは 1 mm
+                    # 残るので、前の板の厚さは変わらない)
 STATION = "Hokudai" # 波形の拠点(揺れ始めが急で、そのあとおさまっていく形がいちばんはっきりしている)
 WAVE_LEAD, WAVE_LEN = 1.5, 12.5   # 揺れ始めの何秒前から、何秒を窓の幅に入れるか
 MARGIN = 2.0        # 窓の左右の端から、波形の初めと終わりまで
@@ -49,11 +59,19 @@ RIM = 0.35          # 細かくしたときに、色の線のまわりに残す�
 GRID_Y = 15.0       # 裏の記録紙のような格子の横の線の間隔 [mm](縦の線は 2 秒ごと)。太さ 1.4 mm、格子の厚さいっぱい
 COMPARE = HERE.parent / "batch_plots/quiz/compare.html"
 LID = 5.0           # ふたの板の厚さ
-LIP_H, LIP_T = 12.0, 6.0     # ふたの差し込む縁の高さ・厚さ
+LIP_H, LIP_T = 6.0, 4.0      # ふたの縁(箱の口に差し込んで位置を合わせ、すき間をふさぐ)の高さ・厚さ。角は柱をよける
 FIT = 0.2           # 差し込みのすき間(片側)
-SIDE_HOLE = 4.5     # 側面のネジの通し穴
-CABLE = 6.0         # ケーブルの穴
+POST_W = 10.0       # 箱の中の角の柱(ふたのネジを受ける)の太さ。ユニット(105〜107 mm 角)は柱の間(111 mm)を通る
+POST_L = 15.0       # 柱のまっすぐな所の長さ(口から)。その下は 45° の斜め
+LID_HOLE = 3.4      # ふたのネジ(M3)の通し穴
+POST = 4.5          # スピーカー端子(M4 の軸)の穴。裏の絶縁の座金に段があって入らないときは、ここを大きくする
+POST_GAP = 19.0     # 2 本の端子の間(バナナプラグの決まった間)
 SEG = 128
+
+
+def rounded(w, h, r, z0, z1):   # 縦の 4 つの角を丸めた直方体(中心が 0)
+  cs = CrossSection.square([w - 2 * r, h - 2 * r]).translate([-(w / 2 - r), -(h / 2 - r)]).offset(r, JoinType.Round, 2.0, 64)
+  return Manifold.extrude(cs, z1 - z0).translate([0, 0, z0])
 
 
 def box(x0, y0, z0, x1, y1, z1):
@@ -72,7 +90,7 @@ def ycyl(d, y0, y1, x, z):   # y の向きの円柱
   return Manifold.cylinder(y1 - y0, d / 2, d / 2, 48).rotate([-90, 0, 0]).translate([x, y0, z])
 
 
-SCREW_Z = BACK - LIP_H / 2     # 側面のネジの高さ(縁のまん中)
+PX, PY = IN_W / 2 - POST_W / 2, IN_H / 2 - POST_W / 2   # 柱(ふたのネジ)の中心
 
 
 # 波形の線([(x, y)...]、x・y は mm。窓の中心が 0)と、時間の目盛り(揺れ始めからの秒ごとの x)。有珠山の地震 M1.2(2026-05-20)の
@@ -122,7 +140,7 @@ def make_inlay():    # AMS のモディファイアの STL(前の面から INLAY
 
 def make_body():
   hw, hh = OUT_W / 2, OUT_H / 2
-  b = box(-hw, -hh, 0, hw, hh, BACK)
+  b = rounded(OUT_W, OUT_H, CORNER, 0, BACK)
   b -= box(-IN_W / 2, -IN_H / 2, FRONT, IN_W / 2, IN_H / 2, BACK + 1)          # 中
   b -= box(-POCKET / 2, -POCKET / 2, FRONT - POCKET_D, POCKET / 2, POCKET / 2, FRONT + 0.01)   # 枠のくぼみ
   b -= cyl(WINDOW, -1, FRONT)                                                     # 窓
@@ -140,29 +158,52 @@ def make_body():
   lines += [CrossSection.square([WINDOW + 2, 1.4]).translate([-WINDOW / 2 - 1, k * GRID_Y - 0.7]) for k in range(-n, n + 1) if k]
   grid = CrossSection.batch_boolean(lines, OpType.Add) ^ circle
   b += Manifold.extrude(grid, GRILLE)
-  # ユニットの下穴(前の板の裏から)
+  # ユニットを留める M3 のインサートの下穴(前の板の裏から)
   r = PCD / 2 / math.sqrt(2)
   for sx in (-1, 1):
     for sy in (-1, 1):
-      b -= cyl(PILOT, FRONT - POCKET_D - PILOT_D, FRONT, sx * r, sy * r)
-  # ふたを留める側面の通し穴(4 面のまん中)
-  b -= xcyl(SIDE_HOLE, -hw - 1, -IN_W / 2 + 1, 0, SCREW_Z) + xcyl(SIDE_HOLE, IN_W / 2 - 1, hw + 1, 0, SCREW_Z)
-  b -= ycyl(SIDE_HOLE, -hh - 1, -IN_H / 2 + 1, 0, SCREW_Z) + ycyl(SIDE_HOLE, IN_H / 2 - 1, hh + 1, 0, SCREW_Z)
+      b -= cyl(INSERT, FRONT - POCKET_D - INSERT_D, FRONT, sx * r, sy * r)
+      b -= cyl(3.4, FRONT - POCKET_D - SCREW_D, FRONT, sx * r, sy * r)
+  # ふたを留める角の柱(口から POST_L はまっすぐ、その下は角に向かって 45° で細くなる)と、上の面の M3 のインサートの下穴
+  sq = CrossSection.square([POST_W, POST_W]).translate([-POST_W, -POST_W])     # 角が原点
+  taper = Manifold.extrude(sq, POST_W, 0, 0.0, [0.0, 0.0]).scale([1, 1, -1])    # 上が太く、下が角の 1 点
+  post = Manifold.extrude(sq, POST_L).translate([0, 0, BACK - POST_L]) + taper.translate([0, 0, BACK - POST_L])
+  for sx in (-1, 1):
+    for sy in (-1, 1):
+      b += post.scale([sx, sy, 1]).translate([sx * IN_W / 2, sy * IN_H / 2, 0])
+      b -= cyl(INSERT, BACK - INSERT_D, BACK + 1, sx * PX, sy * PY)
+      b -= cyl(3.4, BACK - SCREW_D, BACK + 1, sx * PX, sy * PY)
   return b
 
 
 def make_lid():
-  # 板を下(z=0)、差し込む縁を上にして刷る形。組むときは裏返して箱の口に差し込む
-  hw, hh = OUT_W / 2, OUT_H / 2
+  # 板を下(z=0)、縁を上にして刷る形。組むときは裏返して箱の口に差し込み、角の 4 つの穴から柱にネジで留める
   ow, oh = IN_W / 2 - FIT, IN_H / 2 - FIT
   iw, ih = ow - LIP_T, oh - LIP_T
-  lid = box(-hw, -hh, 0, hw, hh, LID)
-  lid += box(-ow, -oh, LID, ow, oh, LID + LIP_H) - box(-iw, -ih, LID - 1, iw, ih, LID + LIP_H + 1)
-  z = LID + LIP_H / 2                                                            # 側面のネジの高さ(縁のまん中)
-  lid -= xcyl(PILOT, -ow - 1, -iw + 1, 0, z) + xcyl(PILOT, iw - 1, ow + 1, 0, z)
-  lid -= ycyl(PILOT, -oh - 1, -ih + 1, 0, z) + ycyl(PILOT, ih - 1, oh + 1, 0, z)
-  lid -= cyl(CABLE, -1, LID + 1, 30, -30)                                        # ケーブルの穴
+  lid = rounded(OUT_W, OUT_H, CORNER, 0, LID)
+  lip = box(-ow, -oh, LID, ow, oh, LID + LIP_H) - box(-iw, -ih, LID - 1, iw, ih, LID + LIP_H + 1)
+  c = POST_W + 0.5                                                               # 柱をよける角の切り欠き
+  for sx in (-1, 1):
+    for sy in (-1, 1):
+      lip -= box(-c, -c, LID - 1, c, c, LID + LIP_H + 1).translate([sx * IN_W / 2, sy * IN_H / 2, 0])
+      lid -= cyl(LID_HOLE, -1, LID + 1, sx * PX, sy * PY)                        # ネジの通し穴
+  lid += lip
+  for x in (30 - POST_GAP / 2, 30 + POST_GAP / 2):                                # スピーカー端子の穴(右下。ユニットの磁石から離す)
+    lid -= cyl(POST, -1, LID + 1, x, -30)
   return lid
+
+
+def make_insert_test():
+  # インサートを入れる練習の板(前の板と同じ 8 mm の厚さに、深さ 6 mm の下穴を INSERT より 0.1 mm 小さい・同じ・0.1 mm 大きい
+  # 大きさで 2 つずつ。手前の縁の刻みの数が 1・2・3 本)
+  t = box(-36, -15, 0, 36, 15, BAFFLE)
+  for i, d in enumerate((INSERT - 0.1, INSERT, INSERT + 0.1)):
+    for j in (0, 1):
+      x = -24 + i * 24 + (j - 0.5) * 11
+      t -= cyl(d, BAFFLE - INSERT_D, BAFFLE + 1, x, -2)
+    for k in range(i + 1):
+      t -= box(-24 + i * 24 + (k - i / 2) * 3 - 0.5, -16, BAFFLE - 1.2, -24 + i * 24 + (k - i / 2) * 3 + 0.5, -12, BAFFLE + 1)
+  return t
 
 
 def make_unit():   # 図のためのユニットのおおまかな形(前の板の裏から後ろへ)
@@ -223,14 +264,14 @@ def figures(body, lid_on, unit, path):
   ax = axs[1]
   fill(ax, make_lid().slice(1.0), "#b9c7d9")
   fill(ax, make_lid().slice(LID + 1.0), "#8fa3bf")
-  ax.set_title("ふた(内側から見た所)\n濃い色: 差し込む縁・小さな穴: ケーブル", fontsize=10)
+  ax.set_title("ふた(内側から見た所)\n濃い色: 差し込む縁・角の穴: ネジ・右下の穴: スピーカー端子 2 本", fontsize=10)
   ax = axs[2]
   for m, c in ((body, "#d9d4c7"), (lid_on, "#b9c7d9"), (unit, "#666666")):
     cs = side_slice(m, 30.0)
     q = polys(cs)
     if q:
       fill(ax, CrossSection([np.column_stack([-a[:, 1], a[:, 0]]) for a in q]) if False else cs, c)
-  ax.set_title("横から見た断面(x = 30 mm で切る。ネジ穴を通らない所)\n左が前(格子)、右が後ろ(ふた)。青い L 字がふた(縁は箱の口の内側に差し込む)", fontsize=10)
+  ax.set_title("横から見た断面(x = 30 mm で切る。ネジ穴を通らない所)\n左が前(格子)、右が後ろ(ふた)。青がふた(縁は箱の口の内側に差し込む)", fontsize=10)
   for a in axs:
     a.set_aspect("equal"); a.autoscale_view(); a.margins(0.06)
     a.tick_params(labelsize=8)
@@ -243,6 +284,7 @@ def main():
   OUT.mkdir(parents=True, exist_ok=True)
   write_stl(body, OUT / "p1000k_box_body.stl")
   write_stl(lid, OUT / "p1000k_box_lid.stl")
+  write_stl(make_insert_test(), OUT / "insert_test.stl")
   inlay = make_inlay()
   write_stl(inlay, OUT / "p1000k_box_wave_color.stl")
   out = (inlay - body).volume()
@@ -250,7 +292,8 @@ def main():
   # 組んだ形(ふたは裏返して口に差し込む)
   lid_on = lid.rotate([180, 0, 0]).translate([0, 0, BACK + LID])
   figures(body, lid_on, unit, OUT / "p1000k_box.png")
-  vol = (IN_W * IN_H * DEPTH - ((IN_W - 2 * FIT) * (IN_H - 2 * FIT) - (IN_W - 2 * FIT - 2 * LIP_T) * (IN_H - 2 * FIT - 2 * LIP_T)) * LIP_H) / 1e6
+  inner = box(-IN_W / 2, -IN_H / 2, FRONT, IN_W / 2, IN_H / 2, BACK)
+  vol = (inner - body - lid_on).volume() / 1e6
   print(f"外形 {OUT_W:.0f} × {OUT_H:.0f} × {BACK + LID:.0f} mm、中の容量 約 {vol:.2f} L(ユニットの分を引く前)")
   print("体積の確認:", f"箱 {body.volume() / 1000:.0f} cm3、ふた {lid.volume() / 1000:.0f} cm3")
 
