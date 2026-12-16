@@ -326,6 +326,11 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
 #admin .opt[aria-pressed="true"] { background: #1d6fd6; color: #fff; border-color: #1d6fd6; }
 #admin p { font-size: 14px; color: #555; max-width: 760px; line-height: 1.6; margin: 6px 0; }
 #msg { font-size: 16px; color: #b00; min-height: 1.4em; }
+#loading { position: fixed; inset: 0; z-index: 20; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: rgba(253, 248, 238, 0.94); font-size: 26px; font-weight: 700; }
+#loading.on { display: flex; }
+.spin { width: 56px; height: 56px; border-radius: 50%; border: 6px solid #eadfc8; border-top-color: #e08a2c; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 #quizBtn { margin-top: 16px; width: 100%; max-width: 1080px; padding: 12px; flex-direction: row; justify-content: center; gap: 14px;
   background: #fff4d6; box-shadow: 0 4px 0 #e8cf8a, 0 6px 18px rgba(0,0,0,0.08); }
 #quizBtn .ic { font-size: clamp(30px, 4vw, 44px); } #quizBtn .nm { font-size: clamp(22px, 3vw, 30px); }
@@ -349,6 +354,7 @@ body.kids #afterText, body.kids .card .sb, body.kids #afterHead { word-break: ke
 </head>
 <body>
 <div id="corner"></div>
+<div id="loading"><div class="spin"></div><div>ページを読み直しています…</div><div style="font-size:16px;color:#666">しばらくお待ちください</div></div>
 <section class="screen on" id="menu">
   <h1 id="title">ゆれを からだで かんじてみよう</h1>
   <p class="lead" id="lead">えを おして、いたに てを おいてね</p>
@@ -652,7 +658,12 @@ function openAdmin() {
 }
 document.getElementById("closeAdmin").addEventListener("click", () => { menu(); warm(); });
 document.getElementById("testBtn").addEventListener("click", () => play(DATA.waves[0]));
-document.getElementById("reloadBtn").addEventListener("click", () => location.reload());
+// 読み直す: ページが大きく(約 1.7 MB)しばらくかかるので、押したことが分かるように、すぐにボタンと画面に「読み直しています」を出す
+document.getElementById("reloadBtn").addEventListener("click", e => {
+  e.currentTarget.disabled = true; e.currentTarget.textContent = "読み直しています…";
+  document.getElementById("loading").classList.add("on");
+  requestAnimationFrame(() => requestAnimationFrame(() => location.reload()));
+});
 // オフラインでも開けるようにする(https か localhost のとき)
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register(__SW__).catch(() => {});
 menu();
