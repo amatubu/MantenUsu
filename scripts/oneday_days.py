@@ -14,7 +14,7 @@
 #        batch_plots/quiz/oneday_days/20261112/ に揺れごとの図・確かめることの一覧(確かめること.txt)
 #   (下書きの見え方・終わり・説明を確かめて直し、必要なら etc/oneday_<日>.csv(見どころ・出し方)を書く)
 #   python3 scripts/oneday_days.py build 2026-11-12 [--skip-pdf]
-#     → batch_plots/quiz/day/<日>・day_web/<日>・oneday/<日> と、それぞれの日の一覧のページ
+#     → batch_plots/quiz/day/<日>(画面の版)・day_paper/<日>(紙の版)・oneday/<日> と、それぞれの日の一覧のページ
 #
 # 揺れの種類の決め方(下書き):
 #   少し遠い地震・遠くの地震 ... 気象庁の震源リスト(震央距離 NEAR_KM より近いと「少し遠い」)
@@ -640,8 +640,9 @@ def build(day, skip_pdf):
     if res.returncode:
       print(f"  失敗しました(終了コード {res.returncode})")
       return
-  print(f"\nできたもの(アップロードする): batch_plots/quiz/day/{day:%Y%m%d}{'(紙の記録は作っていない)' if skip_pdf else ''}、"
-        f"batch_plots/quiz/day_web/{day:%Y%m%d} と day_web/index.html、batch_plots/quiz/oneday/{day:%Y%m%d} と oneday/index.html")
+  print(f"\nできたもの(アップロードする): batch_plots/quiz/day/{day:%Y%m%d} と day/index.html(画面の版)、"
+        f"{'' if skip_pdf else f'batch_plots/quiz/day_paper/{day:%Y%m%d}(紙の版)、'}"
+        f"batch_plots/quiz/oneday/{day:%Y%m%d} と oneday/index.html")
 
 
 def main():
