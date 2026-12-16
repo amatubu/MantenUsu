@@ -6,14 +6,21 @@
 #   音だけ(振動スピーカーを使わないとき): これまでの聴き方で、速めて鳴らす(地震・発破は 20 倍速、遠くの地震は 40 倍速、
 #   列車・花火は 10 倍速。花火のほかは ear_test.py の「速めて(参考)」と同じ)
 #   ボタンの組: ぜんぶ(6 つ。中学生以上向けの言葉)/こども(4 つ。発破と貨物列車を除く。ひらがなの言葉)
+#   クイズ(どの揺れかな？): はじめの画面の下の横長のボタンで、いまの組の中からひとつ(前の問題とは別)を名前を出さずに鳴らし、
+#   どれだったかを揺れのボタンで答える(もういちど聴ける。鳴っている間に分かったら「答える」でとちゅうで答えられる。
+#   鳴り終わってひとりでに答えの画面になったときは、誤って押さないように 1.2 秒だけ答えのボタンを押せなくする)。あたりか、こたえと、その揺れの説明を出す。係の人の設定で出さないこともできる(quiz=0)
 #   鳴っている間の画面: なにも出さない(「からだで かんじてみよう」と残りの時間だけ)/ゆれる絵(家と地面の絵が揺れの強さで揺れる)
 #   係の人の設定: ページのアドレス(?out=mix&set=kids&view=shake&gain=1)か、左上の隅を 3 秒押して開く設定の画面
-#     out ... mix(混ぜる)・lr(左: 耳 / 右: 振動)・vib(振動だけ)・ear(音だけ。速めて聴く)、set ... all・kids、view ... calm・shake、gain ... 耳の音の大きさ
+#     out ... mix(混ぜる)・lr(左: 耳 / 右: 振動)・vib(振動だけ)・ear(音だけ。速めて聴く)、set ... all・kids、view ... calm・shake、gain ... 耳の音の大きさ、
+#     quiz ... 1(クイズのボタンを出す)・0
 #   オフライン: ページの横に Service Worker(<ページの名前>_sw.js)を書き、一度開いたあとはネットにつながなくても開けるようにする
-#   (https のサーバーか localhost のときだけ働く)。ページを作り直すと Service Worker の版も変わり、次につながったときに新しいページに入れ替わる
+#   (https のサーバーか localhost のときだけ働く)。ページを作り直すと Service Worker の版も変わり、次につながったときに新しいページに入れ替わる。
+#   ページはいつもサーバーに確かめて取る(ブラウザの HTTP のキャッシュの古いページを使わない)。ホーム画面のアイコンから開いたページは
+#   前の画面から再開して読み直さないことがあるので、係の人の設定に「ページを読み直す」を置く
 #   波形は満点の記録だけを使う。有珠山の地震・発破は波形のページ、列車・花火は揺れを比べるページ(speaker_test.py と同じ)、
 #   遠くの地震(青森県東方沖 2025-12-08、洞爺湖町 震度 4)は daily_zips から読む
-#   花火は、2026-06-27 の最後の 5 分(20:59:50〜21:05:10。連発・最後の大玉・終わりの合図の 3 発)を daily_zips から読む。
+#   花火は、2026-06-27 の最後の 5 分(20:59:50〜21:05:30。連発・最後の大玉・終わりの合図の 3 発と、
+#   そのあとの余韻の静かな 2 秒(10 倍速で))を daily_zips から読む。
 #   比べるページのテーマ 6 と同じフィルタ D(20〜40 Hz)で、10 倍速。速めた 20〜40 Hz は振動スピーカーでは感じられないので、
 #   振動は 1 発ごとの強さで 40 Hz の音を鳴らす。最後の大玉を弱めて(tame)、前の連発も感じられるようにする
 # 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/shake_kiosk.html]
@@ -62,7 +69,7 @@ KIOSK = [
    "とうやの えきを とおる とっきゅう", "ガタン ゴトン。しゃりんが とおる たびに、きまった リズムで ゆれるよ。"),
   ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, "🚃", "かもつれっしゃ",
    "にもつを はこぶ ながい れっしゃ", "ながい れっしゃは、ゆれも ながく つづくよ。"),
-  ("fireworks", ("show", (datetime(2026, 6, 27, 20, 59, 50), datetime(2026, 6, 27, 21, 5, 10)), "Hokudai",
+  ("fireworks", ("show", (datetime(2026, 6, 27, 20, 59, 50), datetime(2026, 6, 27, 21, 5, 30)), "Hokudai",
                  {"tame": {"power": 0.5, "knee": 3.0, "gate": 3.0, "floor": 0.1}}, 0), (10, 0.0, 10), True, "🎆", "はなび",
    "とうやこの はなび", "はなびの おとが そらを つたわって、じめんを ゆらすよ。れんぱつの あと、さいごに おおきな はなび。"
    "おわりの あいずの はなびも あるよ。"),
@@ -203,7 +210,8 @@ def service_worker(page_name, version):
 
 SW_JS = r"""// 揺れを体で感じる展示のページを、オフラインでも開けるようにする(shake_kiosk.py が書いたもの)
 const PAGE = __PAGE__, CACHE = "shake-kiosk-" + __VERSION__;
-self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.add(PAGE)).then(() => self.skipWaiting())); });
+// ブラウザの HTTP のキャッシュに古いページが残っていても使わないように、いつもサーバーに確かめて取る(cache: "reload" / "no-cache")
+self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.add(new Request(PAGE, { cache: "reload" }))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("shake-kiosk-") && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
@@ -214,7 +222,7 @@ self.addEventListener("fetch", e => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const res = await Promise.race([fetch(e.request), new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), 3000))]);
+      const res = await Promise.race([fetch(e.request.url, { cache: "no-cache", credentials: "same-origin" }), new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), 3000))]);
       if (res.ok) { await cache.put(PAGE, res.clone()); return res; }
       throw new Error(res.status);
     } catch (err) {
@@ -244,8 +252,8 @@ html, body { margin: 0; height: 100%; background: #fdf8ee; color: #2b2b2b; font-
 .screen.on { display: flex; }
 h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05em; }
 .lead { font-size: clamp(16px, 2.2vw, 22px); margin: 0 0 22px; color: #555; }
-#grid { display: grid; gap: 18px; width: 100%; max-width: 1080px; }
-#grid.n6 { grid-template-columns: repeat(3, 1fr); } #grid.n4 { grid-template-columns: repeat(2, 1fr); max-width: 860px; }
+#grid, #choices { display: grid; gap: 18px; width: 100%; max-width: 1080px; }
+.n6 { grid-template-columns: repeat(3, 1fr); } .n4 { grid-template-columns: repeat(2, 1fr); } #grid.n4, #choices.n4 { max-width: 860px; }
 .card { border: none; border-radius: 26px; background: #fff; box-shadow: 0 4px 0 #e2d6bd, 0 6px 18px rgba(0,0,0,0.08);
   padding: 18px 12px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; font: inherit; color: inherit; }
 .card:active { transform: translateY(3px); box-shadow: 0 1px 0 #e2d6bd; }
@@ -271,6 +279,25 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
 #admin .opt[aria-pressed="true"] { background: #1d6fd6; color: #fff; border-color: #1d6fd6; }
 #admin p { font-size: 14px; color: #555; max-width: 760px; line-height: 1.6; margin: 6px 0; }
 #msg { font-size: 16px; color: #b00; min-height: 1.4em; }
+#quizBtn { margin-top: 16px; width: 100%; max-width: 1080px; padding: 12px; flex-direction: row; justify-content: center; gap: 14px;
+  background: #fff4d6; box-shadow: 0 4px 0 #e8cf8a, 0 6px 18px rgba(0,0,0,0.08); }
+#quizBtn .ic { font-size: clamp(30px, 4vw, 44px); } #quizBtn .nm { font-size: clamp(22px, 3vw, 30px); }
+#menu.kids4 #quizBtn { max-width: 860px; }
+/* クイズのボタンを出すときは、iPad mini の横向き(744 px)に収まるように揺れのボタンを少し小さくする */
+#menu.qon .lead { margin-bottom: 14px; } #menu.qon #grid { gap: 14px; } #menu.qon .card { padding: 12px 10px 12px; }
+#menu.qon .card .ic { font-size: clamp(48px, 7.2vw, 78px); } #menu.qon #grid.n4 .card .ic { font-size: clamp(60px, 9.5vw, 96px); }
+#menu.qon #quizBtn { padding: 8px; margin-top: 14px; } #menu.qon #quizBtn .ic { font-size: clamp(28px, 3.4vw, 36px); }
+#menu.qon .foot { margin-top: 12px; } #msg:empty { display: none; }
+/* こどもの組(ひらがなを空白で区切った言葉)は、空白の所だけで折り返す */
+body.kids #afterText, body.kids .card .sb, body.kids #afterHead { word-break: keep-all; }
+#askHead { font-size: clamp(28px, 4.4vw, 44px); font-weight: 700; margin: 0 0 18px; }
+#choices .card { padding: 12px 10px; } #choices .card .ic { font-size: clamp(44px, 7vw, 72px); }
+#choices.n4 .card .ic { font-size: clamp(56px, 9vw, 92px); }
+#askBox { width: 100%; display: flex; flex-direction: column; align-items: center; transition: opacity 0.3s; }
+#askBox.hold { pointer-events: none; opacity: 0.45; }
+.btns { display: flex; gap: 16px; margin-top: 22px; }
+#afterHead { font-size: clamp(30px, 5vw, 52px); font-weight: 700; margin: 0 0 6px; min-height: 0; }
+#afterHead.ok { color: #c4471d; } #afterHead.ng { color: #4a7fc1; }
 </style>
 </head>
 <body>
@@ -279,6 +306,7 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
   <h1 id="title">ゆれを からだで かんじてみよう</h1>
   <p class="lead" id="lead">えを おして、いたに てを おいてね</p>
   <div id="grid"></div>
+  <button class="card" id="quizBtn" type="button"><span class="ic">❓</span><span class="nm" id="quizName"></span></button>
   <p class="foot" id="foot">ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。</p>
   <p id="msg"></p>
 </section>
@@ -303,12 +331,18 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
   </svg>
   <div id="cue">からだで かんじてみよう</div>
   <div id="bar"><div></div></div>
-  <button class="big gray" id="stopBtn" type="button">やめる</button>
+  <div class="btns" style="margin-top:0"><button class="big" id="answerBtn" type="button"></button><button class="big gray" id="stopBtn" type="button">やめる</button></div>
+</section>
+<section class="screen" id="ask">
+  <div id="askHead"></div>
+  <div id="askBox"><div id="choices"></div>
+  <div class="btns"><button class="big" id="againBtn" type="button"></button><button class="big gray" id="quitBtn" type="button"></button></div></div>
 </section>
 <section class="screen" id="after">
+  <div id="afterHead"></div>
   <div id="afterIcon" style="font-size:72px"></div>
   <div id="afterText"></div>
-  <button class="big" id="backBtn" type="button">もどる</button>
+  <div class="btns"><button class="big" id="nextBtn" type="button"></button><button class="big" id="backBtn" type="button"></button></div>
 </section>
 <section class="screen" id="admin">
   <h1 style="font-size:26px">係の人の設定</h1>
@@ -317,7 +351,11 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
   <h2>耳の音の大きさ</h2><div class="row" id="optGain"></div>
   <h2>ボタン</h2><div class="row" id="optSet"></div>
   <h2>鳴っている間の画面</h2><div class="row" id="optView"></div>
+  <h2>クイズのボタン</h2><div class="row" id="optQuiz"></div>
+  <p>クイズ ... どれかの揺れがひとつ鳴り、どの揺れだったかをボタンで答えます(いまのボタンの組の中から選ぶ)。</p>
   <h2>ためしに鳴らす</h2><div class="row"><button class="opt" id="testBtn" type="button">うすざんの じしんを鳴らす</button></div>
+  <h2>ページを新しくする</h2><div class="row"><button class="opt" id="reloadBtn" type="button">ページを読み直す</button></div>
+  <p>サーバーのページを作り直したときに押します(ネットにつながっているとき)。ホーム画面のアイコンから開いたページは、閉じても前の画面のまま再開することがあり、そのままでは新しくなりません。つながっていないときは、取っておいたページのまま開きます。</p>
   <p id="offline"></p>
   <p>設定はページのアドレスに入ります(例: <code id="urlNow"></code>)。この設定のアドレスでホーム画面に追加しておくと、そのアイコンから同じ設定で開けます。<br>
   展示の間は「アクセスガイド」(設定 → アクセシビリティ → アクセスガイド)で、このページから出られないようにしてください。自動ロックは「なし」にしておきます。<br>
@@ -332,20 +370,28 @@ const OPTS = {
   gain: [["1", "そのまま"], ["0.5", "1/2"], ["0.25", "1/4"], ["0.12", "1/8"]],
   set: [["all", "ぜんぶ(6 つ)"], ["kids", "こども(4 つ)"]],
   view: [["calm", "なにも出さない"], ["shake", "ゆれる絵"]],
+  quiz: [["1", "出す"], ["0", "出さない"]],
 };
 // 画面の言葉: こども(ひらがな)/ぜんぶ(中学生以上向け)
 const WORDS = {
   kids: { title: "ゆれを からだで かんじてみよう", lead: "えを おして、いたに てを おいてね", cue: "からだで かんじてみよう",
-    foot: "ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。" },
+    foot: "ゆれは かんじやすいように、つよく・はやく して あるよ。うすざんの まわりの「まんてん じしんけい」の きろくです。",
+    quiz: "どの ゆれかな？ クイズ", qname: "どの ゆれかな？", answer: "こたえる", ask: "どれだと おもう？", again: "もういちど", quit: "やめる",
+    ok: "あたり！", ng: "ざんねん！ こたえは「%」", next: "つぎの もんだい", back: "もどる" },
   all: { title: "揺れを体で感じてみよう", lead: "ボタンを押して、板に手を置いてください", cue: "体で感じてみよう",
-    foot: "有珠山のまわりの「満点地震計」の記録です。体で感じやすいように、揺れを強め、地震・発破は速めています。" },
+    foot: "有珠山のまわりの「満点地震計」の記録です。体で感じやすいように、揺れを強め、地震・発破・花火は速めています。",
+    quiz: "どの揺れかな？ クイズ", qname: "どの揺れかな？", answer: "答える", ask: "どれだと思いますか？", again: "もう一度", quit: "やめる",
+    ok: "正解！", ng: "残念！ 正解は「%」", next: "次の問題", back: "もどる" },
 };
 const words = () => WORDS[cfg.set];
 const txt = w => cfg.set === "kids" ? w : w.all;     // 揺れごとの名前・ひとこと・説明
 const q = new URLSearchParams(location.search);
 const pick = (k, d) => OPTS[k].some(o => o[0] === q.get(k)) ? q.get(k) : d;
-const cfg = { out: pick("out", "mix"), gain: pick("gain", "1"), set: pick("set", "all"), view: pick("view", "calm") };
+const cfg = { out: pick("out", "mix"), gain: pick("gain", "1"), set: pick("set", "all"), view: pick("view", "calm"), quiz: pick("quiz", "1") };
 const el = new Audio(); let url = "", raf = 0, cur = null, afterTimer = 0;
+let quiz = null, lastQuiz = "";     // クイズで鳴らしている揺れ(答えるまで名前を出さない)と、前の問題の答え
+const ASK_SEC = 60, HOLD_MS = 1200;     // 答えの画面で、鳴り終わってから押せるようになるまで [ms]
+let holdTimer = 0;
 const cache = new Map();
 
 function decode(pcm) { const b = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)); return new Int16Array(b.buffer); }
@@ -416,19 +462,30 @@ const waves = () => DATA.waves.filter(w => cfg.set === "all" || w.kids);
 // 絵: 絵文字はそのまま、有珠山だけはこのページの中の SVG
 function setIcon(e, icon) { if (icon.startsWith("<svg")) e.innerHTML = icon; else e.textContent = icon; }
 function show(id) { for (const s of document.querySelectorAll(".screen")) s.classList.toggle("on", s.id === id); }
-function menu() {
-  const grid = document.getElementById("grid"), list = waves();
+// 揺れのボタンを並べる(はじめの画面と、クイズの答えの画面)
+function cards(grid, list, onClick, sub) {
   grid.className = "n" + (list.length > 4 ? 6 : 4); grid.innerHTML = "";
   for (const w of list) {
     const b = document.createElement("button"); b.type = "button"; b.className = "card";
-    b.innerHTML = `<span class="ic"></span><span class="nm"></span><span class="sb"></span>`;
-    setIcon(b.querySelector(".ic"), w.icon); b.querySelector(".nm").textContent = txt(w).name; b.querySelector(".sb").textContent = txt(w).sub;
-    b.addEventListener("click", () => play(w));
+    b.innerHTML = `<span class="ic"></span><span class="nm"></span>` + (sub ? `<span class="sb"></span>` : "");
+    setIcon(b.querySelector(".ic"), w.icon); b.querySelector(".nm").textContent = txt(w).name;
+    if (sub) b.querySelector(".sb").textContent = txt(w).sub;
+    b.addEventListener("click", () => onClick(w));
     grid.append(b);
   }
+}
+function menu() {
+  quiz = null;
+  const list = waves();
+  cards(document.getElementById("grid"), list, play, true);
+  document.getElementById("quizBtn").style.display = cfg.quiz === "1" ? "" : "none";
+  document.getElementById("menu").classList.toggle("kids4", list.length <= 4);
+  document.getElementById("menu").classList.toggle("qon", cfg.quiz === "1");
+  document.body.classList.toggle("kids", cfg.set === "kids");
   document.getElementById("play").classList.toggle("shake", cfg.view === "shake");
   const t = words();
   for (const k of ["title", "lead", "foot", "cue"]) document.getElementById(k).textContent = t[k];
+  document.getElementById("quizName").textContent = t.quiz;
   document.title = t.title;
   show("menu");
 }
@@ -437,13 +494,18 @@ function back() { clearTimeout(afterTimer); stopSound(); menu(); }
 async function play(w) {
   stopSound(); clearTimeout(afterTimer);
   el.src = SILENCE; el.play().catch(() => {});     // iPad で、準備のあとに鳴らせるように、押したその場で無音を鳴らしておく
-  setIcon(document.getElementById("playIcon"), w.icon);
-  document.getElementById("playName").textContent = txt(w).name;
+  setIcon(document.getElementById("playIcon"), quiz ? "❓" : w.icon);
+  document.getElementById("playName").textContent = quiz ? words().qname : txt(w).name;
+  const ab = document.getElementById("answerBtn");     // クイズで、とちゅうで分かったときに答える
+  ab.style.display = quiz ? "" : "none"; ab.textContent = words().answer;
   document.querySelector("#bar > div").style.width = "0";
   show("play");
   await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
   el.src = sound(w); cur = w;
-  try { await el.play(); } catch (e) { document.getElementById("msg").textContent = "鳴らせませんでした: " + e.message; back(); return; }
+  try { await el.play(); } catch (e) {
+    if (cur !== w || e.name === "AbortError") return;     // 鳴り始める前に「やめる」などで止めたとき
+    document.getElementById("msg").textContent = "鳴らせませんでした: " + e.message; back(); return;
+  }
   const tick = () => {
     if (cur !== w) return;
     const t = el.currentTime, d = el.duration || 1;
@@ -465,13 +527,50 @@ function move(a) {
 }
 function done(w) {
   stopSound();
+  if (quiz) { ask(true); return; }
+  after(w, "", "");
+}
+// 鳴ったあとの説明。クイズのときは、あたりか、こたえを上に出し、「つぎの もんだい」も出す
+function after(w, head, cls) {
+  const h = document.getElementById("afterHead"); h.textContent = head; h.className = cls;
   setIcon(document.getElementById("afterIcon"), w.icon);
   document.getElementById("afterText").textContent = txt(w).after;
+  document.getElementById("nextBtn").style.display = cls ? "" : "none";
+  document.getElementById("nextBtn").textContent = words().next; document.getElementById("backBtn").textContent = words().back;
   show("after");
   afterTimer = setTimeout(back, AFTER_SEC * 1000);
 }
+// クイズ: いまの組の中から、前の問題と違う揺れをひとつ選んで鳴らす
+function startQuiz() {
+  const list = waves(), pool = list.length > 1 ? list.filter(w => w.id !== lastQuiz) : list;
+  quiz = pool[Math.floor(Math.random() * pool.length)]; lastQuiz = quiz.id;
+  play(quiz);
+}
+// 鳴り終わってひとりでに出たとき(auto)は、「答える」を押そうとした指が答えのボタンに当たらないように、少しの間 押せなくする
+function ask(auto) {
+  const t = words(), box = document.getElementById("askBox");
+  document.getElementById("askHead").textContent = t.ask;
+  document.getElementById("againBtn").textContent = t.again; document.getElementById("quitBtn").textContent = t.quit;
+  cards(document.getElementById("choices"), waves(), answer, false);
+  clearTimeout(holdTimer);
+  box.classList.toggle("hold", !!auto);
+  if (auto) holdTimer = setTimeout(() => box.classList.remove("hold"), HOLD_MS);
+  show("ask");
+  afterTimer = setTimeout(back, ASK_SEC * 1000);
+}
+function answer(w) {
+  clearTimeout(afterTimer);
+  const a = quiz, ok = w.id === a.id;
+  quiz = null;
+  after(a, ok ? words().ok : words().ng.replace("%", txt(a).name), ok ? "ok" : "ng");
+}
 document.getElementById("stopBtn").addEventListener("click", back);
 document.getElementById("backBtn").addEventListener("click", back);
+document.getElementById("quizBtn").addEventListener("click", startQuiz);
+document.getElementById("nextBtn").addEventListener("click", () => { clearTimeout(afterTimer); startQuiz(); });
+document.getElementById("againBtn").addEventListener("click", () => { clearTimeout(afterTimer); play(quiz); });
+document.getElementById("quitBtn").addEventListener("click", back);
+document.getElementById("answerBtn").addEventListener("click", () => { if (quiz) { stopSound(); ask(); } });
 
 // 係の人の設定: 左上の隅を 3 秒押すと開く
 let pressTimer = 0;
@@ -498,7 +597,7 @@ function opts(id, key) {
 }
 function openAdmin() {
   back();
-  opts("optOut", "out"); opts("optGain", "gain"); opts("optSet", "set"); opts("optView", "view"); setUrl();
+  opts("optOut", "out"); opts("optGain", "gain"); opts("optSet", "set"); opts("optView", "view"); opts("optQuiz", "quiz"); setUrl();
   document.getElementById("offline").textContent = navigator.serviceWorker && navigator.serviceWorker.controller
     ? "オフライン: このページは取っておいてあるので、ネットにつながらなくても開けます。"
     : "オフライン: まだ取っておいてありません(https のサーバーで一度開いたあと、もう一度開くと取っておかれます)。";
@@ -506,6 +605,7 @@ function openAdmin() {
 }
 document.getElementById("closeAdmin").addEventListener("click", () => { menu(); warm(); });
 document.getElementById("testBtn").addEventListener("click", () => play(DATA.waves[0]));
+document.getElementById("reloadBtn").addEventListener("click", () => location.reload());
 // オフラインでも開けるようにする(https か localhost のとき)
 if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register(__SW__).catch(() => {});
 menu();

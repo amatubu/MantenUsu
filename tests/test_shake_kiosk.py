@@ -55,6 +55,8 @@ def test_build_page(tmp_path):
   assert a["ref"] == 40 and abs(dominant(pcm(a["plain"]), 2.5, 6.5) - 8) < 1 and '["ear", "音だけ(速めて聴く)"]' in text
   # 設定はアドレスと、左上の隅の長押しの両方で変えられる
   assert "URLSearchParams(location.search)" in text and "setTimeout(openAdmin, 3000)" in text
+  # クイズ: いまの組から前の問題と違う揺れを選び、名前を出さずに鳴らして、揺れのボタンで答える。設定で出さないこともできる
+  assert 'id="quizBtn"' in text and 'id="ask"' in text and "w.id !== lastQuiz" in text and 'id="answerBtn"' in text and "ask(true)" in text and "#askBox.hold { pointer-events: none" in text and 'quiz: [["1", "出す"], ["0", "出さない"]]' in text
 
 
 def test_kiosk_list():
@@ -70,6 +72,8 @@ def test_service_worker():
   js = sk.service_worker("shake_kiosk.html", "abc123")
   assert 'const PAGE = "shake_kiosk.html", CACHE = "shake-kiosk-" + "abc123";' in js
   assert "cache.match(PAGE)" in js and "caches.delete(k)" in js and "__" not in js
+  # ブラウザの HTTP のキャッシュの古いページを使わない
+  assert 'cache: "reload"' in js and 'cache: "no-cache"' in js
   assert 'navigator.serviceWorker.register("x_sw.js")' in sk.PAGE_HTML.replace("__SW__", '"x_sw.js"')
 
 
