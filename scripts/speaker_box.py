@@ -198,15 +198,18 @@ def make_lid():
 
 
 def make_insert_test():
-  # インサートを入れる練習の板(前の板と同じ 8 mm の厚さに、深さ 6 mm の下穴を INSERT より 0.1 mm 小さい・同じ・0.1 mm 大きい
-  # 大きさで 2 つずつ。手前の縁の刻みの数が 1・2・3 本)
-  t = box(-36, -15, 0, 36, 15, BAFFLE)
+  # インサートを入れる練習の板(本番の前の板と同じ 10 mm の厚さに、深さ 6 mm の下穴を INSERT より 0.1 mm 小さい・同じ・0.1 mm
+  # 大きさで 2 つずつ。その下は本番と同じく、ネジの先の逃げ(φ3.4、深さ 9 mm まで)。M3×10 を締める練習もできる。
+  # 手前の縁の刻みの数が 1・2・3 本)
+  T = FRONT - POCKET_D
+  t = box(-36, -15, 0, 36, 15, T)
   for i, d in enumerate((INSERT - 0.1, INSERT, INSERT + 0.1)):
     for j in (0, 1):
       x = -24 + i * 24 + (j - 0.5) * 11
-      t -= cyl(d, BAFFLE - INSERT_D, BAFFLE + 1, x, -2)
+      t -= cyl(d, T - INSERT_D, T + 1, x, -2)
+      t -= cyl(3.4, T - SCREW_D, T + 1, x, -2)
     for k in range(i + 1):
-      t -= box(-24 + i * 24 + (k - i / 2) * 3 - 0.5, -16, BAFFLE - 1.2, -24 + i * 24 + (k - i / 2) * 3 + 0.5, -12, BAFFLE + 1)
+      t -= box(-24 + i * 24 + (k - i / 2) * 3 - 0.5, -16, T - 1.2, -24 + i * 24 + (k - i / 2) * 3 + 0.5, -12, T + 1)
   return t
 
 
