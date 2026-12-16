@@ -54,3 +54,5 @@ work_scripts/
 .claude/settings.local.json
 # スマートフォンの地震計アプリの記録(大きいので入れない。TODO 46)
 experiment/iseismometer_*/
+# スマートフォンの地震計の CSV(加速度の書き出し・見張りの分ごとの記録。TODO 46)
+experiment/**/*.csv
