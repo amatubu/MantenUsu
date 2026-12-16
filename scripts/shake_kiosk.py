@@ -4,7 +4,7 @@
 #   耳の音(振動と同じ速さで高さを +100 Hz 上げたもの)を、振動と混ぜて振動スピーカー 1 つで鳴らす(既定)か、
 #   左に耳の音・右に振動を分けて出す(小さなスピーカーを足したとき)。どちらも ear_test.py で試して決めた(2026-12-14)
 #   音だけ(振動スピーカーを使わないとき): これまでの聴き方で、速めて鳴らす(地震・発破は 20 倍速、遠くの地震は 40 倍速、
-#   列車は 10 倍速、花火は 4 倍速。ear_test.py の「速めて(参考)」と同じ)
+#   列車・花火は 10 倍速。花火のほかは ear_test.py の「速めて(参考)」と同じ)
 #   ボタンの組: ぜんぶ(6 つ。中学生以上向けの言葉)/こども(4 つ。発破と貨物列車を除く。ひらがなの言葉)
 #   鳴っている間の画面: なにも出さない(「からだで かんじてみよう」と残りの時間だけ)/ゆれる絵(家と地面の絵が揺れの強さで揺れる)
 #   係の人の設定: ページのアドレス(?out=mix&set=kids&view=shake&gain=1)か、左上の隅を 3 秒押して開く設定の画面
@@ -13,6 +13,9 @@
 #   (https のサーバーか localhost のときだけ働く)。ページを作り直すと Service Worker の版も変わり、次につながったときに新しいページに入れ替わる
 #   波形は満点の記録だけを使う。有珠山の地震・発破は波形のページ、列車・花火は揺れを比べるページ(speaker_test.py と同じ)、
 #   遠くの地震(青森県東方沖 2025-12-08、洞爺湖町 震度 4)は daily_zips から読む
+#   花火は、2026-06-27 の最後の 5 分(20:59:50〜21:05:10。連発・最後の大玉・終わりの合図の 3 発)を daily_zips から読む。
+#   比べるページのテーマ 6 と同じフィルタ D(20〜40 Hz)で、10 倍速。速めた 20〜40 Hz は振動スピーカーでは感じられないので、
+#   振動は 1 発ごとの強さで 40 Hz の音を鳴らす。最後の大玉を弱めて(tame)、前の連発も感じられるようにする
 # 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/shake_kiosk.html]
 import argparse
 import hashlib
@@ -21,7 +24,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-from scipy.signal import resample_poly
+from scipy.ndimage import maximum_filter1d, minimum_filter1d, uniform_filter1d
+from scipy.signal import hilbert, resample_poly
 
 import speaker_test as sp
 from haptic_export import PAGE, load_page
@@ -35,7 +39,8 @@ FAR_P = datetime(2025, 12, 8, 23, 15, 40, 950000)
 # 展示の揺れ: id, 読む所, 振動の (速さ, 上げる幅 [Hz], 音だけで速めて聴くときの速さ), こども向けの組に入れるか, 絵, 名前, ひとこと, 鳴ったあとの説明
 #   読む所: ("quake", 地震の番号, 拠点, P波の何秒前から, 長さ) ... 波形のページ
 #           ("compare", (テーマ, 段), 拠点, {"start": 段の基準から何秒, "band": 帯域}, 長さ) ... 揺れを比べるページ
-#           ("win", P波の時刻, 拠点, P波の何秒前から, 長さ) ... daily_zips
+#           ("win", P波の時刻, 拠点, P波の何秒前から, 長さ) ... daily_zips(P波の何秒前からを {"lead", "band", "tame"} にもできる)
+#           ("show", (始め, 終わり), 拠点, {"band", "carrier", "tame"}, 0) ... daily_zips の長い記録を速めて(show_cut)
 #   有珠山の地震・発破は 1 回で終わるので、切り出しを 12 秒から 20 秒にのばす(4 倍速で 5 秒)。
 #   発破は、三松は前後の雑音(車など)が大きいので、立ち上がりのはっきりした北大にする
 # 有珠山の絵: 🌋 だと噴火しているように見えるので、煙の無いふつうの山(頂上が低くでこぼこした有珠山と、手前の洞爺湖)を描く
@@ -57,8 +62,10 @@ KIOSK = [
    "とうやの えきを とおる とっきゅう", "ガタン ゴトン。しゃりんが とおる たびに、きまった リズムで ゆれるよ。"),
   ("freight", ("compare", (3, 4), "Bamba", {"start": -10.0, "band": (2.0, 80.0)}, 40.0), (1, 10.0, 10), False, "🚃", "かもつれっしゃ",
    "にもつを はこぶ ながい れっしゃ", "ながい れっしゃは、ゆれも ながく つづくよ。"),
-  ("fireworks", ("compare", (5, 0), "Hokudai", {"start": -4.0, "band": (2.0, 80.0)}, 14.0), (1, 0.0, 4), True, "🎆", "はなび",
-   "とうやこの はなび", "はなびの おとが そらを つたわって、じめんを ゆらすよ。"),
+  ("fireworks", ("show", (datetime(2026, 6, 27, 20, 59, 50), datetime(2026, 6, 27, 21, 5, 10)), "Hokudai",
+                 {"tame": {"power": 0.5, "knee": 3.0, "gate": 3.0, "floor": 0.1}}, 0), (10, 0.0, 10), True, "🎆", "はなび",
+   "とうやこの はなび", "はなびの おとが そらを つたわって、じめんを ゆらすよ。れんぱつの あと、さいごに おおきな はなび。"
+   "おわりの あいずの はなびも あるよ。"),
 ]
 # 「ぜんぶ」の組(中学生以上向け)の言葉: id → (名前, ひとこと(2 行目に日付など), 鳴ったあとの説明)。「こども」の組は KIOSK のひらがなの言葉
 ADULT = {
@@ -72,8 +79,9 @@ ADULT = {
               "車輪がレールの継ぎ目などを通るたびに揺れるので、規則的なリズムが感じられます(実際の速さ)。"),
   "freight": ("JR の貨物列車", "長い編成の貨物列車\n2026年1月15日",
               "編成が長く重いので、揺れが長く続きます(実際の速さ)。"),
-  "fireworks": ("洞爺湖の花火", "洞爺湖で打ちあがる花火 1 発\n2026年6月27日",
-                "花火の音(空気の振動)が湖を越えて届き、地面を揺らして地震計に記録されます(実際の速さ)。"),
+  "fireworks": ("洞爺湖の花火", "洞爺湖で打ちあがる花火の最後の 5 分\n2026年6月27日",
+                "花火の音(空気の振動)が湖を越えて届き、地面を揺らして地震計に記録されます。連発のあと最後に大玉が上がり、"
+                "終わりの合図の花火が続きます。花火の音の高い揺れ(20〜40 Hz)だけを取り出し、大玉を弱めて 10 倍速にしています。"),
 }
 
 
@@ -87,16 +95,53 @@ def quake_cut(meta, blocks, no, station, lead, length):
   return ev["time"][:19], v[i0:i0 + int(round(length * rate))], rate
 
 # daily_zips から、拠点の上下動を P波(p_time)の lead 秒前から length 秒(2〜30 Hz)
-def win_cut(load, p_time, station, lead, length):
+def win_cut(load, p_time, station, lead, length, band=None):
   pad = 30.0
   st = load(p_time - timedelta(seconds=lead + pad), p_time + timedelta(seconds=length + pad))
   tr = next(t for t in st if t.stats.station == station and t.stats.channel.endswith("U"))
   rate = tr.stats.sampling_rate
   x = np.ma.filled(np.ma.asarray(tr.data, dtype=float), 0.0)
-  v = sp.filtered(x - np.median(x), rate)
+  v = sp.filtered(x - np.median(x), rate, band or sp.PICK_BAND)
   start = datetime.fromisoformat(str(tr.stats.starttime)[:26].rstrip("Z"))
   i0 = int(round(((p_time - start).total_seconds() - lead) * rate))
   return p_time.strftime("%Y-%m-%d %H:%M:%S"), v[i0:i0 + int(round(length * rate))], rate
+
+# 強い所を弱め、弱い所(雑音)をさらに小さくして、小さな揺れも感じられるようにする(花火の最後の大きな 1 発を弱めて、前の連発を感じさせる)
+#   揺れの大きさ e(0.05 秒の包絡線)が雑音(中央値)の knee 倍を超える所は、(e / (knee × 雑音))^(power - 1) を掛ける(power 1 で
+#   そのまま、0.5 で超えた分が平方根)。雑音の gate 倍より小さい所は、雑音の所で floor 倍になるように小さくする。
+#   掛ける数は 0.2 秒の中のいちばん小さいものにして(立ち上がりの前から下げる)、0.05 秒でならす
+def tame(x, rate, knee=3.0, power=0.5, gate=2.0, floor=0.3):
+  w = max(1, int(0.05 * rate))
+  e = uniform_filter1d(maximum_filter1d(np.abs(hilbert(x)), w), w)
+  noise = float(np.median(e))
+  r = e / (knee * noise)
+  g = np.where(r > 1, np.maximum(r, 1.0) ** (power - 1), 1.0)
+  g *= np.clip(floor + (1 - floor) * (e / noise - 1) / (gate - 1), floor, 1.0)
+  g = uniform_filter1d(minimum_filter1d(g, int(0.2 * rate)), w)
+  return x * g
+
+# 花火大会の 1 日ぶんのように長い記録(daily_zips の t0〜t1)を、速めて聴く・感じるようにする。戻り値 ... (時刻の文字列, 振動, 耳の音, rate)
+#   耳の音 ... band(揺れを比べるページのフィルタ D: 20〜40 Hz)をかけ、tame で強い所を弱めた波形。speed 倍で鳴らすと 400〜1600 Hz の音になる
+#   振動 ... 速めると振動スピーカーでは感じない高さになるので、耳の音の揺れの大きさ(0.1 秒の包絡線)で、
+#            speed 倍で鳴らしたときに carrier Hz になる波の強さを変える(1 発ごとに「ドン」と感じる)
+#   長いので、rate(100 Hz)に下げてページに入れる
+def show_cut(load, t0, t1, station, opt):
+  rate = opt.get("rate", 100)
+  st = load(t0, t1 + timedelta(seconds=60))
+  tr = next(t for t in st if t.stats.station == station and t.stats.channel.endswith("U"))
+  r0 = int(tr.stats.sampling_rate)
+  x = np.ma.filled(np.ma.asarray(tr.data, dtype=float), 0.0)
+  start = datetime.fromisoformat(str(tr.stats.starttime)[:26].rstrip("Z"))
+  i0 = int(round((t0 - start).total_seconds() * r0))
+  v = sp.filtered(x - np.median(x), r0, opt.get("band", (20.0, 40.0)))[i0:i0 + int(round((t1 - t0).total_seconds() * r0))]
+  ear = resample_poly(v, rate, r0)
+  if "tame" in opt:
+    ear = tame(ear, rate, **opt["tame"])
+  w = max(1, int(0.1 * rate))
+  env = uniform_filter1d(maximum_filter1d(np.abs(hilbert(ear)), w), w)
+  t = np.arange(len(ear)) / rate
+  vib = env * np.sin(2 * np.pi * opt.get("carrier", 40.0) / opt["speed"] * t)
+  return t0.strftime("%Y-%m-%d %H:%M:%S"), vib, ear, rate
 
 def default_load(t0, t1):
   from quake_wave_view import load_stream
@@ -113,17 +158,31 @@ def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.s
   waves = []
   for wid, src, (vspeed, vadd, ref), kids, icon, name, sub, after in kiosk:
     kind, key, station, opt, length = src
+    if kind == "show":
+      time, xv, xe, rate = show_cut(load, key[0], key[1], station, {**opt, "speed": vspeed})
+      fr = int(round(0.05 * rate))
+      frames = np.abs(xv[:len(xv) // fr * fr]).reshape(-1, fr).max(axis=1)
+      ear = sp.encode_wave(xe)[0]
+      an, asub, aafter = ADULT.get(wid, (name, sub, after))
+      waves.append({"id": wid, "kids": kids, "icon": icon, "name": name, "sub": sub, "after": after, "time": time,
+                    "all": {"name": an, "sub": asub, "after": aafter}, "rate": rate,
+                    "length": len(xe) / rate, "speed": vspeed, "ref": ref, "vib": sp.encode_wave(xv)[0], "ear": ear, "plain": ear,
+                    "env": [round(float(a), 3) for a in frames / frames.max()]})
+      continue
     if kind == "quake":
       time, v, rate = quake_cut(*source(kind), key, station, opt, length)
       x = resample_poly(v, sp.WAVE_RATE, rate)
     elif kind == "win":
-      time, v, rate = win_cut(load, key, station, opt, length)
+      o = opt if isinstance(opt, dict) else {"lead": opt}
+      time, v, rate = win_cut(load, key, station, o["lead"], length, o.get("band"))
       x = resample_poly(v, sp.WAVE_RATE, int(rate))
     else:
       time, seg = sp.compare_segment(*source(kind), key, station, length, opt)
       x = seg["x"]
     if len(x) < int(0.98 * length * sp.WAVE_RATE):
       raise ValueError(f"{name}: 波形が短すぎます({len(x) / sp.WAVE_RATE:.1f} 秒 < {length} 秒)")
+    if isinstance(opt, dict) and "tame" in opt:
+      x = tame(x, sp.WAVE_RATE, **opt["tame"])
     enc = lambda shift: sp.encode_wave(sp.freq_shift(x, shift / vspeed) if shift else x)[0]
     frames = np.abs(x[:len(x) // 50 * 50]).reshape(-1, 50).max(axis=1)     # 0.05 秒ごとの揺れの大きさ(ゆれる絵に使う)
     an, asub, aafter = ADULT.get(wid, (name, sub, after))
@@ -254,7 +313,7 @@ h1 { font-size: clamp(28px, 4.6vw, 46px); margin: 0 0 4px; letter-spacing: 0.05e
 <section class="screen" id="admin">
   <h1 style="font-size:26px">係の人の設定</h1>
   <h2>出し方</h2><div class="row" id="optOut"></div>
-  <p>混ぜる ... 振動と耳の音を混ぜて、振動スピーカー 1 つで鳴らします。左右に分ける ... アンプの右に振動スピーカー、左に小さなスピーカーをつなぎます。<br>音だけ ... 振動スピーカーを使わず、ふつうのスピーカーで、速めて聴きます(地震・発破は 20 倍速、遠くの地震は 40 倍速、列車は 10 倍速、花火は 4 倍速)。耳の音の大きさは使いません。</p>
+  <p>混ぜる ... 振動と耳の音を混ぜて、振動スピーカー 1 つで鳴らします。左右に分ける ... アンプの右に振動スピーカー、左に小さなスピーカーをつなぎます。<br>音だけ ... 振動スピーカーを使わず、ふつうのスピーカーで、速めて聴きます(地震・発破は 20 倍速、遠くの地震は 40 倍速、列車・花火は 10 倍速)。耳の音の大きさは使いません。</p>
   <h2>耳の音の大きさ</h2><div class="row" id="optGain"></div>
   <h2>ボタン</h2><div class="row" id="optSet"></div>
   <h2>鳴っている間の画面</h2><div class="row" id="optView"></div>
@@ -291,8 +350,8 @@ const cache = new Map();
 
 function decode(pcm) { const b = Uint8Array.from(atob(pcm), c => c.charCodeAt(0)); return new Int16Array(b.buffer); }
 // 帯域を制限した補間(窓をかけた sinc)で、speed 倍の速さの RATE の波形にする(いちばん大きい所を 1 に)
-function resample(src, speed) {
-  const m = src.length, r = DATA.waveRate / RATE * speed, n = Math.floor((m - 1) / r), x = new Float32Array(n);
+function resample(src, speed, rate) {
+  const m = src.length, r = (rate || DATA.waveRate) / RATE * speed, n = Math.floor((m - 1) / r), x = new Float32Array(n);
   let pk = 0;
   for (let i = 0; i < n; i++) {
     const p = i * r, k = Math.floor(p); let s = 0;
@@ -323,15 +382,15 @@ function sound(w) {
   const key = `${w.id}|${cfg.out}|${cfg.gain}`;
   if (cache.has(key)) return cache.get(key);
   if (cfg.out === "ear") {
-    const e = resample(decode(w.plain || w.vib), w.ref), u = URL.createObjectURL(stereoWav(e, e));
+    const e = resample(decode(w.plain || w.vib), w.ref, w.rate), u = URL.createObjectURL(stereoWav(e, e));
     cache.set(key, u);
     return u;
   }
-  const v = resample(decode(w.vib), w.speed);
+  const v = resample(decode(w.vib), w.speed, w.rate);
   let blob;
   if (cfg.out === "vib") blob = stereoWav(v, v);
   else {
-    const e = resample(decode(w.ear), w.speed), g = +cfg.gain;
+    const e = resample(decode(w.ear), w.speed, w.rate), g = +cfg.gain;
     for (let k = 0; k < e.length; k++) e[k] *= g;
     if (cfg.out === "lr") blob = stereoWav(e, v);
     else {     // 混ぜる: 振動 + 耳。いちばん大きい所を 1 にする

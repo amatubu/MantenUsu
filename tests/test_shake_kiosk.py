@@ -71,3 +71,42 @@ def test_service_worker():
   assert 'const PAGE = "shake_kiosk.html", CACHE = "shake-kiosk-" + "abc123";' in js
   assert "cache.match(PAGE)" in js and "caches.delete(k)" in js and "__" not in js
   assert 'navigator.serviceWorker.register("x_sw.js")' in sk.PAGE_HTML.replace("__SW__", '"x_sw.js"')
+
+
+def test_tame():
+  # 大きな 1 発を弱め、小さな揺れとの差を縮める。雑音だけの所はさらに小さくする
+  rate = 100
+  rng = np.random.default_rng(1)
+  x = rng.normal(0, 1, 30 * rate)
+  for t, a in ((5, 10), (15, 10), (25, 100)):                 # 小さな 2 発と大きな 1 発(0.3 秒の 30 Hz)
+    i = t * rate
+    x[i:i + 30] += a * np.sin(2 * np.pi * 30 * np.arange(30) / rate)
+  y = sk.tame(x, rate)
+  peak = lambda v, t: np.abs(v[t * rate:t * rate + 30]).max()
+  assert peak(x, 25) / peak(x, 5) > 8 and peak(y, 25) / peak(y, 5) < 4
+  noise = lambda v: np.abs(v[10 * rate:13 * rate]).max()
+  assert peak(y, 5) / noise(y) > 1.5 * peak(x, 5) / noise(x)
+
+
+def test_show():
+  # 長い記録(花火)を 20〜40 Hz にして 10 倍速。耳の音は 100 Hz のまま、振動は 1 発ごとの強さで 4 Hz(40 Hz / 10)
+  t0, t1 = datetime(2026, 6, 27, 21, 0, 0), datetime(2026, 6, 27, 21, 1, 0)
+  shots = [10, 20, 30, 45]
+  def load(a, b):
+    rate, n = 250.0, int((b - a).total_seconds() * 250)
+    t = np.arange(n) / rate
+    x = np.random.default_rng(3).normal(0, 2, n) + 3 * np.sin(2 * np.pi * 3 * t)     # 雑音と、低い揺れ(フィルタで消える)
+    for s in shots:
+      m = (t >= s) & (t < s + 0.4)
+      x[m] += 200 * np.sin(2 * np.pi * 30 * t[m])
+    return obspy.Stream([obspy.Trace(x.astype(np.int32), {"station": "Hokudai", "channel": "U", "sampling_rate": rate,
+                                                          "starttime": obspy.UTCDateTime(a.isoformat())})])
+  time, vib, ear, rate = sk.show_cut(load, t0, t1, "Hokudai", {"speed": 10})
+  assert time == "2026-06-27 21:00:00" and rate == 100 and len(vib) == len(ear) == 60 * rate
+  env = np.abs(vib)
+  for s in shots:
+    assert env[s * rate:s * rate + 40].max() > 5 * env[(s + 3) * rate:(s + 4) * rate].max()
+  kiosk = [("fw", ("show", (t0, t1), "Hokudai", {}, 0), (10, 0.0, 10), True, "F", "はなび", "ひとこと", "せつめい")]
+  data = json.loads(re.search(r"const DATA = (.*?);\n", sk.build(load=load, kiosk=kiosk, page=None)).group(1))
+  w = data["waves"][0]
+  assert w["rate"] == 100 and w["length"] == 60 and w["speed"] == w["ref"] == 10 and w["plain"] == w["ear"]
