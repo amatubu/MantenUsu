@@ -127,7 +127,14 @@ def phone_words(text):
     text = text.replace(a, b)
   return text
 
-def index_html(rows):
+PHONE_PAGE = ("スマホが記録した地震を振動で感じる",
+              "床に置いた iPhone の加速度計(地震計のアプリ)が記録した地震の揺れを、iPhone の振動で感じるためのファイルです。"
+              "P波の小さな揺れから S波の大きな揺れまでを、もとの速さで再生します。",
+              "どれも P波の 5 秒前から始まり、強さは地震ごとにいちばん大きい揺れを最大にしています(小さな揺れも感じられるように、強弱の差を縮めています)。")
+
+# 振動のファイルを配るページ。rows ... [(名前, ひとこと, ファイル名の先頭), ...]、page ... (タイトル, はじめの説明, 注意書き)
+def index_html(rows, page=PHONE_PAGE):
+  title, intro, note = page
   esc = html.escape
   items = "".join(f'<section><h2>{esc(name)}</h2><p class="meta">{esc(sub)}</p><p class="links">'
                   + "".join(f'<a href="{esc(stem)}_{k}.ahap" download>{n}</a>' for k, n in (("kukkiri", "くっきり"), ("yawaraka", "やわらか")))
@@ -137,7 +144,7 @@ def index_html(rows):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>スマホが記録した地震を振動で感じる</title>
+<title>{esc(title)}</title>
 <style>
 :root {{ color-scheme: light dark; --bg: #fff; --ink: #1c2126; --muted: #68727d; --panel: #f4f5f7; --line: #dde1e5; --accent: #1565c0; }}
 @media (prefers-color-scheme: dark) {{ :root {{ --bg: #14171a; --ink: #e8ecef; --muted: #9aa5af; --panel: #1f2428; --line: #2e353b; --accent: #6cb0f5; }} }}
@@ -152,8 +159,8 @@ section {{ border-top: 1px solid var(--line); padding: 12px 0; }}
 </style>
 </head>
 <body>
-<h1>スマホが記録した地震を振動で感じる</h1>
-<p>床に置いた iPhone の加速度計(地震計のアプリ)が記録した地震の揺れを、iPhone の振動で感じるためのファイルです。P波の小さな揺れから S波の大きな揺れまでを、もとの速さで再生します。</p>
+<h1>{esc(title)}</h1>
+<p>{esc(intro)}</p>
 <div class="how">
 <b>鳴らしかた(iPhone)</b>
 <ol>
@@ -161,7 +168,7 @@ section {{ border-top: 1px solid var(--line); padding: 12px 0; }}
 <li>下の一覧で「くっきり」か「やわらか」を押し、ファイルを「ファイル」App に保存する</li>
 <li>HapticSync を開き、読み込み(インポート)で保存したファイルを選んで ▶ を押す</li>
 </ol>
-<p class="note">「くっきり」は鋭い振動、「やわらか」は鈍い振動です。どれも P波の 5 秒前から始まり、強さは地震ごとにいちばん大きい揺れを最大にしています(小さな揺れも感じられるように、強弱の差を縮めています)。Android の端末では鳴らせません。HapticSync は、この教材とは関係のない方が作ったアプリです。</p>
+<p class="note">「くっきり」は鋭い振動、「やわらか」は鈍い振動です。{esc(note)}Android の端末では鳴らせません。HapticSync は、この教材とは関係のない方が作ったアプリです。</p>
 </div>
 {items}
 </body>

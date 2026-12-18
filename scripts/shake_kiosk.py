@@ -206,7 +206,8 @@ def default_load(t0, t1):
   return load_stream(t0, t1)
 
 
-def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.stem + "_sw.js"):
+# 展示の揺れ(kiosk)を切り出して、ページに入れる形(waveRate・frame・waves)にする。kiosk_haptic.py も使う
+def kiosk_data(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None):
   kiosk = KIOSK if kiosk is None else kiosk
   sources = {}
   def source(kind):
@@ -251,7 +252,11 @@ def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.s
                   "length": length, "speed": vspeed, "ref": ref, "vib": enc(vadd), "ear": enc(EAR_SHIFT),
                   "plain": enc(0) if vadd else None,     # 音だけで速めて聴く波形(振動の波形が高さを上げていないときはそれを使う)
                   "env": [round(float(a), 3) for a in frames / frames.max()]})
-  data = {"waveRate": sp.WAVE_RATE, "frame": 50 / sp.WAVE_RATE, "waves": waves}
+  return {"waveRate": sp.WAVE_RATE, "frame": 50 / sp.WAVE_RATE, "waves": waves}
+
+
+def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.stem + "_sw.js"):
+  data = kiosk_data(page, compare, load, kiosk)
   stem = sw[:-len("_sw.js")]
   scope = "./" if stem == "index" else f"./{stem}.html"     # Service Worker の受け持つ範囲(そのページだけ)
   return PAGE_HTML.replace("__SW__", json.dumps(sw)).replace("__SCOPE__", json.dumps(scope)).replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
