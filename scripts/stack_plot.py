@@ -322,10 +322,25 @@ class StackWindow:
     self._vnet_combo.bind("<<ComboboxSelected>>", self._on_vnet_selected)
     self._vnet_combo.pack(side=tk.LEFT, padx=(6, 0))
     ttk.Button(frame, text=shortcuts.with_label("開く", "g"), command=self.open_vnet_image).pack(side=tk.LEFT, padx=(6, 0))
-    # 開く画像の時間と成分(表示に追従する)
-    self._vnet_info = ttk.Label(frame, text="", foreground="#555555")
+    # 開く画像の時間と成分(表示に追従する)。数字の幅で文字の長さが変わり、操作エリアの幅につられてウィンドウの幅が
+    # 変わらないように、欄の幅を決めておく(「2026/11/15 01時・U」が入る幅)
+    self._vnet_info = ttk.Label(frame, text="", foreground="#555555", width=19, anchor=tk.W)
     self._vnet_info.pack(side=tk.LEFT, padx=(8, 0))
-    self._bind_keys(canvas_widget.winfo_toplevel(), frame)
+    win = canvas_widget.winfo_toplevel()
+    self._bind_keys(win, frame)
+    # 最初に開いた大きさのまま、表示を切り替えても中身につられてウィンドウの大きさが変わらないようにする
+    #   (大きさを数字で決めると、Tk は中身の大きさに合わせ直さなくなる。手で大きさを変えるのはこれまでどおりできる)
+    #   ウィンドウが画面に出る前は大きさが 1x1 なので、出てから(大きさが決まってから)留める。出る前に留めると 1x1 のままになる
+    def fix_size(tries=0):
+      try:
+        if not win.winfo_ismapped() or win.winfo_width() <= 1:
+          if tries < 100:   # 10 秒まで待つ
+            win.after(100, lambda: fix_size(tries + 1))
+          return
+        win.geometry(f"{win.winfo_width()}x{win.winfo_height()}")
+      except tk.TclError:
+        pass   # 先に閉じられた
+    win.after(100, fix_size)
 
   # キーボード操作(ショートカット)を割り当て、操作エリアの右に一覧を出す
   #   成分 U・N・E と、1時間前・後(←・→)は修飾キーなし。重ね表示の「地震」は ⌘E、「列車」は ⌘T(Windows は Ctrl)
