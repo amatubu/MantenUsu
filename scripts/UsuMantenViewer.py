@@ -862,13 +862,15 @@ class MantenUsuSeismographApp:
     # 日付 (YYYYMMDD)
     tk.Label(stack_frame, text="日付:", font=("sans-serif", 9)).pack(side=tk.LEFT, padx=(0, 2))
     self.entry_stack_date = tk.Entry(stack_frame, font=("sans-serif", 10), width=9)
-    self.entry_stack_date.insert(0, "20260823")
+    # 日付・時間・チャンネルは、最後に1時間スタックで見た所(settings.json の stack_last)。無ければ 2026/08/23 22時
+    stack_last = app_paths.load_settings().get("stack_last", {})
+    self.entry_stack_date.insert(0, stack_last.get("date", "20260823"))
     self.entry_stack_date.pack(side=tk.LEFT, padx=(0, 6))
 
     # 時間 (HH)
     tk.Label(stack_frame, text="時間:", font=("sans-serif", 9)).pack(side=tk.LEFT, padx=(0, 2))
     self.entry_stack_hour = tk.Entry(stack_frame, font=("sans-serif", 10), width=3)
-    self.entry_stack_hour.insert(0, "22")
+    self.entry_stack_hour.insert(0, stack_last.get("hour", "22"))
     self.entry_stack_hour.pack(side=tk.LEFT, padx=(0, 6))
 
     # チャンネルコンボボックス (manten_ch.tblから自動読込)
@@ -882,7 +884,8 @@ class MantenUsuSeismographApp:
     channel_list = self.load_channel_options()
     self.channel_combo["values"] = [station_names.channel(ch) for ch in channel_list]
     if channel_list:
-      self.channel_combo.current(0)
+      last_ch = stack_last.get("channel")
+      self.channel_combo.current(channel_list.index(last_ch) if last_ch in channel_list else 0)
     self.channel_combo.pack(side=tk.LEFT, padx=(0, 5))
 
     # 実行ボタン
@@ -1361,6 +1364,18 @@ class MantenUsuSeismographApp:
     # 用意できたSACから、1分ごとにスライスしてスタックプロット
     self.plot_stack_waveforms(start_dt, station_name, comp_name)
 
+  # 1時間スタックで最後に見た日付・時間・チャンネルを、メイン画面の入力欄に入れて settings.json に残す(次に起動したときも使う)
+  def remember_stack_view(self, dt, station, comp):
+    channel = f"{station}.{comp}"
+    for entry, value in ((self.entry_stack_date, f"{dt:%Y%m%d}"), (self.entry_stack_hour, f"{dt:%H}")):
+      entry.delete(0, tk.END)
+      entry.insert(0, value)
+    label = station_names.channel(channel)
+    if label in self.channel_combo["values"]:
+      self.channel_combo.set(label)
+    app_paths.save_settings({**app_paths.load_settings(),
+                             "stack_last": {"date": f"{dt:%Y%m%d}", "hour": f"{dt:%H}", "channel": channel}})
+
   # 1時間分のスタック波形を表示する
   def plot_stack_waveforms(self, start_dt, station_name, comp_name):
     window = StackWindow(start_dt, station_name, comp_name,
@@ -1369,7 +1384,9 @@ class MantenUsuSeismographApp:
                          log=log_message,
                          show_error=lambda msg: messagebox.showerror("エラー", msg),
                          on_compare=self.compare_from_stack,
-                         overlays=self.make_overlays())
+                         overlays=self.make_overlays(),
+                         on_view=self.remember_stack_view)
+    self.remember_stack_view(start_dt, station_name, comp_name)
     # 閉じたら(⌘W など)メイン画面を前に出す(Matplotlib の図は別の Tk なので、キーボードの入力が戻らないため)
     shortcuts.return_focus_on_close(window.fig, self.root)
     window.show()

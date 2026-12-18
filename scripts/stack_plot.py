@@ -209,6 +209,7 @@ class StackFigure:
 #   on_compare    ... 右クリックメニューで期間を選んだときに呼ぶ関数。
 #                     (開始日時, 分数, 拠点名, 成分, このウィンドウ(Tk)) を受け取る。
 #                     None なら右クリックメニューを出さない
+#   on_view       ... 表示する時間・拠点・成分を変えて描けたときに呼ぶ関数(dt, 拠点, 成分)。最後に見た所を覚えておくのに使う
 #   overlays      ... 重ね表示のリスト。1つごとにトグルボタンを作り、色の説明は「凡例」ボタンで出す
 #                     (持つものは stack_overlays.py を参照)
 class StackWindow:
@@ -218,7 +219,7 @@ class StackWindow:
   scale_floor = True   # はじめは「下限あり」(静かな1時間で雑音が段いっぱいに描かれない。2026-12-19 に変えた)
 
   def __init__(self, start_dt, station, comp, load_stream, channels,
-               log=log_message, show_error=log_message, on_compare=None, overlays=()):
+               log=log_message, show_error=log_message, on_compare=None, overlays=(), on_view=None):
     # 表示中の状態(時刻・拠点・成分)
     self.dt = start_dt
     self.station = station
@@ -227,6 +228,7 @@ class StackWindow:
     self.log = log
     self.show_error = show_error
     self.on_compare = on_compare
+    self.on_view = on_view
     # 右クリックメニューで選択中の範囲を示すハイライト(軸に追加した図形のリスト)
     self._highlights = []
     # 重ね表示(オンにしたものの名前と、描いた図形)
@@ -578,6 +580,8 @@ class StackWindow:
       self.comp = comp
     if not self.update():
       self.dt, self.station, self.comp = old   # 表示は元のままなので、状態も戻す
+    elif self.on_view is not None:
+      self.on_view(self.dt, self.station, self.comp)
 
   # 縦の大きさを「最大で合わせる」と「下限あり」で切り替える(TODO 52)。横軸の拡大はそのまま
   def toggle_scale(self):
