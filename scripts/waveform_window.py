@@ -15,6 +15,7 @@ from jma_intensity import analyze_jma_scale
 from plot_common import NM_TO_CM, get_component_color
 from ps_picker import plot_ps_arrival_time
 from hypocenter_window import plot_hypocenter
+import phone_records
 import shortcuts
 import station_names as display_names   # 拠点名の読み替え(この中の関数 station_names と別の名前にする)
 import waveform_sound
@@ -145,15 +146,17 @@ def draw_vertical(fig, ordered_st, title_str):
   fit_time_axis(axes[0], ordered_st)
   set_figure_title(fig, ordered_st, title_str)
 
-# 拠点ごとに2x2に並べて描く(各拠点の中は成分を縦に並べる。横軸の時間は全拠点で共通)
+# 拠点ごとに2列に並べて描く(4拠点なら2x2。iPhone を並べると3段目に出す。各拠点の中は成分を縦に並べる。横軸の時間は全拠点で共通)
 #   fig        ... create_waveform_figure で作った図(中身は消してから描く)
 #   title_str  ... 波形上部に表示するタイトル(日本語表示可)
 def draw_station_grid(fig, ordered_st, title_str):
   fig.clear()
-  outer = fig.add_gridspec(2, 2, left=0.07, right=0.98, bottom=0.07, top=0.90,
-                           hspace=0.22, wspace=0.18)
+  names = station_names(ordered_st)
+  rows = (len(names) + 1) // 2
+  outer = fig.add_gridspec(rows, 2, left=0.07, right=0.98, bottom=0.07, top=0.90,
+                           hspace=0.22 + 0.06 * (rows - 2), wspace=0.18)
   first_ax = None
-  for idx, station in enumerate(station_names(ordered_st)[:GRID_STATIONS]):
+  for idx, station in enumerate(names):
     traces = ordered_st.select(station=station)
     # この拠点の枠を成分の数だけ縦に分割する(隙間なし)
     inner = outer[idx // 2, idx % 2].subgridspec(len(traces), 1, hspace=0)
@@ -164,10 +167,11 @@ def draw_station_grid(fig, ordered_st, title_str):
       plot_trace(ax, tr, f"({tr.stats.channel})")
       axes.append(ax)
     # 拠点名を枠の上に表示し、縦軸のラベルの位置を揃える
-    axes[0].set_title(display_names.full(station), fontsize=11, picker=True, gid=f"{station}|")
+    title = phone_records.TITLE if station == phone_records.STATION else display_names.full(station)
+    axes[0].set_title(title, fontsize=11, picker=True, gid=f"{station}|")
     fig.align_ylabels(axes)
     # 各拠点の一番下に時間の目盛を表示(ラベルは下の段だけ)
-    show_time_axis(axes[-1], with_label=idx // 2 == 1)
+    show_time_axis(axes[-1], with_label=idx // 2 == rows - 1 or idx + 2 >= len(names))
 
   fit_time_axis(first_ax, ordered_st)
   set_figure_title(fig, ordered_st, title_str)
@@ -186,8 +190,23 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
   layout = {"grid": can_grid}
   # 表示のフィルタ(TODO 48。音にも同じフィルタをかける)。震度推定などには元の波形を使う
   filt = {"band": None, "name": "なし"}
+  # iPhone(iSeismometer)の揺れを並べるか(TODO 63)。shift は iPhone の時刻を早める秒数。
+  #   読み込んだ波形は、同じ範囲・ずらし方なら使い回す。震度推定・音・震源推定には使わない(満点の波形だけ)
+  phone = {"on": False, "shift": 0.0, "key": None, "st": None}
+  def phone_stream(target_st):
+    tr0 = target_st[0]
+    start = min(tr.stats.starttime for tr in target_st)
+    npts = int(round((max(tr.stats.endtime for tr in target_st) - start) / tr0.stats.delta)) + 1
+    key = (str(start), npts, tr0.stats.delta, phone["shift"])
+    if key != phone["key"]:
+      phone["key"], phone["st"] = key, phone_records.load(start, npts, tr0.stats.delta, phone["shift"])
+    return phone["st"]
   # 表示している波形(view["st"])に表示のフィルタをかけて描く
   def draw(target_st):
+    if phone["on"]:
+      phone_st = phone_stream(target_st)
+      if phone_st is not None:
+        target_st = target_st + phone_st
     shown = waveform_sound.filtered_stream(target_st, filt["band"])
     (draw_station_grid if layout["grid"] else draw_vertical)(fig, shown, title_str)
     if filt["band"] is not None:
@@ -413,6 +432,45 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
     select_trace(station, channel)
   canvas.mpl_connect("button_press_event", on_press)
   canvas.mpl_connect("pick_event", on_pick)
+
+  # --- iPhone(iSeismometer)の揺れを並べる(TODO 63)。記録が見つかるときだけ出す ---
+  #   iPhone の加速度を 0.1 Hz の高域通過のあと積分した速度を、満点の拠点の下(2x2 では3段目)に並べる
+  #   iPhone の時刻は満点より 1〜3 秒遅れることがあるので、「早める」の秒数でそろえられるようにする
+  if phone_records.available():
+    phone_frame = ttk.Frame(wave_win, padding=(10, 6, 10, 0))
+    phone_frame.pack(side=tk.BOTTOM, fill=tk.X)
+    phone_var = tk.BooleanVar(value=False)
+    shift_var = tk.StringVar(value="0.0")
+    phone_info = ttk.Label(phone_frame, text="", foreground="#555555")
+
+    def redraw_phone(_event=None):
+      try:
+        shift = float(shift_var.get())
+      except ValueError:
+        shift_var.set(f"{phone['shift']:.1f}")
+        return
+      phone["on"], phone["shift"] = phone_var.get(), shift
+      stop_sound(redraw=False)
+      wave_win.config(cursor="watch")
+      wave_win.update_idletasks()
+      try:
+        draw(view["st"])
+      finally:
+        wave_win.config(cursor="")
+      canvas.draw()
+      toolbar.update()
+      missing = phone["on"] and phone["st"] is None
+      phone_info.config(text="この時間の iPhone の記録はありません" if missing else "")
+
+    ttk.Checkbutton(phone_frame, text="iPhone の揺れを並べる(加速度を積分した速度)", variable=phone_var,
+                    command=redraw_phone).pack(side=tk.LEFT)
+    ttk.Label(phone_frame, text="iPhone の時刻を").pack(side=tk.LEFT, padx=(14, 4))
+    shift_box = ttk.Spinbox(phone_frame, from_=-10.0, to=10.0, increment=0.1, width=5,
+                            textvariable=shift_var, command=redraw_phone)
+    shift_box.pack(side=tk.LEFT)
+    shift_box.bind("<Return>", redraw_phone)
+    ttk.Label(phone_frame, text="秒 早める").pack(side=tk.LEFT, padx=(4, 0))
+    phone_info.pack(side=tk.LEFT, padx=(12, 0))
 
   # 【追加】もともとあった虫めがねや保存などのツールバーをここに追加！
   toolbar_frame = ttk.Frame(wave_win)
