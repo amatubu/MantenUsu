@@ -14,6 +14,8 @@
 #     out ... mix(混ぜる)・lr(左: 耳 / 右: 振動)・vib(振動だけ)・ear(音だけ。速めて聴く)、set ... all・kids、view ... calm・shake、gain ... 耳の音の大きさ、
 #     quiz ... 1(クイズのボタンを出す)・0
 #   オフライン: ページの横に Service Worker(<ページの名前>_sw.js)を書き、一度開いたあとはネットにつながなくても開けるようにする
+#   (展示のページは kiosk フォルダの index.html と index_sw.js。同じフォルダの試作のページ(phone_shake.py の phone.html)とぶつからないように、
+#   Service Worker の受け持つ範囲はそのページだけ(index.html はフォルダ、ほかは自分のファイル。長いほうが優先される)にし、取っておきの名前もページごとに分ける)
 #   (https のサーバーか localhost のときだけ働く)。ページを作り直すと Service Worker の版も変わり、次につながったときに新しいページに入れ替わる。
 #   ページはいつもサーバーに確かめて取る(ブラウザの HTTP のキャッシュの古いページを使わない)。ホーム画面のアイコンから開いたページは
 #   前の画面から再開して読み直さないことがあるので、係の人の設定に「ページを読み直す」を置く
@@ -23,7 +25,7 @@
 #   そのあとの余韻の静かな 2 秒(10 倍速で))を daily_zips から読む。
 #   比べるページのテーマ 6 と同じフィルタ D(20〜40 Hz)で、10 倍速。速めた 20〜40 Hz は振動スピーカーでは感じられないので、
 #   振動は 1 発ごとの強さで 40 Hz の音を鳴らす。最後の大玉を弱めて(tame)、前の連発も感じられるようにする
-# 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/shake_kiosk.html]
+# 使い方: ../venv/bin/python3 scripts/shake_kiosk.py [-o batch_plots/quiz/kiosk/index.html]
 import argparse
 import hashlib
 import json
@@ -39,7 +41,7 @@ from haptic_export import PAGE, load_page
 from quake_wave_view import decode_samples
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "batch_plots/quiz/shake_kiosk.html"
+OUT = ROOT / "batch_plots/quiz/kiosk/index.html"
 EAR_SHIFT = 100.0    # 耳の音を、振動と同じ速さにしたあとで上げる幅 [Hz]
 # 遠くの地震: 青森県東方沖 2025-12-08 23:15(洞爺湖町 震度 4)。三松の P波の時刻(上下動 2〜30 Hz が雑音の 5 倍を超えた所。JST)
 FAR_P = datetime(2025, 12, 8, 23, 15, 40, 950000)
@@ -48,6 +50,7 @@ FAR_P = datetime(2025, 12, 8, 23, 15, 40, 950000)
 #           ("compare", (テーマ, 段), 拠点, {"start": 段の基準から何秒, "band": 帯域}, 長さ) ... 揺れを比べるページ
 #           ("win", P波の時刻, 拠点, P波の何秒前から, 長さ) ... daily_zips(P波の何秒前からを {"lead", "band", "tame"} にもできる)
 #           ("show", (始め, 終わり), 拠点, {"band", "carrier", "tame"}, 0) ... daily_zips の長い記録を速めて(show_cut)
+#           ("func", 関数, None, None, 長さ) ... 関数が (時刻の文字列, WAVE_RATE の波形) を返す(phone_shake.py の iPhone の記録)
 #   有珠山の地震・発破は 1 回で終わるので、切り出しを 12 秒から 20 秒にのばす(4 倍速で 5 秒)。
 #   発破は、三松は前後の雑音(車など)が大きいので、立ち上がりのはっきりした北大にする
 # 有珠山の絵: 🌋 だと噴火しているように見えるので、煙の無いふつうの山(頂上が低くでこぼこした有珠山と、手前の洞爺湖)を描く
@@ -164,10 +167,11 @@ def win_cut(load, p_time, station, lead, length, band=None):
 #   揺れの大きさ e(0.05 秒の包絡線)が雑音(中央値)の knee 倍を超える所は、(e / (knee × 雑音))^(power - 1) を掛ける(power 1 で
 #   そのまま、0.5 で超えた分が平方根)。雑音の gate 倍より小さい所は、雑音の所で floor 倍になるように小さくする。
 #   掛ける数は 0.2 秒の中のいちばん小さいものにして(立ち上がりの前から下げる)、0.05 秒でならす
-def tame(x, rate, knee=3.0, power=0.5, gate=2.0, floor=0.3):
+#   noise ... 雑音の大きさ(e と同じ単位)。省くと e の中央値(揺れが長く続く記録では、別に測って渡す)
+def tame(x, rate, knee=3.0, power=0.5, gate=2.0, floor=0.3, noise=None):
   w = max(1, int(0.05 * rate))
   e = uniform_filter1d(maximum_filter1d(np.abs(hilbert(x)), w), w)
-  noise = float(np.median(e))
+  noise = float(np.median(e)) if noise is None else noise
   r = e / (knee * noise)
   g = np.where(r > 1, np.maximum(r, 1.0) ** (power - 1), 1.0)
   g *= np.clip(floor + (1 - floor) * (e / noise - 1) / (gate - 1), floor, 1.0)
@@ -226,6 +230,8 @@ def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.s
     if kind == "quake":
       time, v, rate = quake_cut(*source(kind), key, station, opt, length)
       x = resample_poly(v, sp.WAVE_RATE, rate)
+    elif kind == "func":     # 切り出しをする関数(key)が (時刻の文字列, WAVE_RATE の波形) を返す(phone_shake.py の iPhone の記録など)
+      time, x = key()
     elif kind == "win":
       o = opt if isinstance(opt, dict) else {"lead": opt}
       time, v, rate = win_cut(load, key, station, o["lead"], length, o.get("band"))
@@ -246,7 +252,9 @@ def build(page=PAGE, compare=sp.COMPARE, load=default_load, kiosk=None, sw=OUT.s
                   "plain": enc(0) if vadd else None,     # 音だけで速めて聴く波形(振動の波形が高さを上げていないときはそれを使う)
                   "env": [round(float(a), 3) for a in frames / frames.max()]})
   data = {"waveRate": sp.WAVE_RATE, "frame": 50 / sp.WAVE_RATE, "waves": waves}
-  return PAGE_HTML.replace("__SW__", json.dumps(sw)).replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
+  stem = sw[:-len("_sw.js")]
+  scope = "./" if stem == "index" else f"./{stem}.html"     # Service Worker の受け持つ範囲(そのページだけ)
+  return PAGE_HTML.replace("__SW__", json.dumps(sw)).replace("__SCOPE__", json.dumps(scope)).replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"))
 
 
 # Service Worker: ページを取っておき、つながらないとき(3 秒待っても返事がないときも)は取っておいたページを出す。
@@ -256,16 +264,18 @@ def service_worker(page_name, version):
 
 
 SW_JS = r"""// 揺れを体で感じる展示のページを、オフラインでも開けるようにする(shake_kiosk.py が書いたもの)
-const PAGE = __PAGE__, CACHE = "shake-kiosk-" + __VERSION__;
+// 取っておきの名前はページごとに分ける(同じフォルダのほかのページの取っておきを消さないように)。前の名前(shake-kiosk-<版>)は消す
+const PAGE = __PAGE__, PREFIX = "shake-kiosk-" + PAGE.replace(/\.html$/, "") + "-", CACHE = PREFIX + __VERSION__;
 // ブラウザの HTTP のキャッシュに古いページが残っていても使わないように、いつもサーバーに確かめて取る(cache: "reload" / "no-cache")
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.add(new Request(PAGE, { cache: "reload" }))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith("shake-kiosk-") && k !== CACHE).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => (k.startsWith(PREFIX) && k !== CACHE) || /^shake-kiosk-[0-9a-f]+$/.test(k)).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || !url.pathname.endsWith("/" + PAGE)) return;
+  // index.html はフォルダのアドレス(…/kiosk/)でも開く
+  if (e.request.method !== "GET" || !(url.pathname.endsWith("/" + PAGE) || (PAGE === "index.html" && url.pathname.endsWith("/")))) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
@@ -665,7 +675,7 @@ document.getElementById("reloadBtn").addEventListener("click", e => {
   requestAnimationFrame(() => requestAnimationFrame(() => location.reload()));
 });
 // オフラインでも開けるようにする(https か localhost のとき)
-if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register(__SW__).catch(() => {});
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register(__SW__, { scope: __SCOPE__ }).catch(() => {});
 menu();
 warm();
 </script>

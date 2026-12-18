@@ -71,12 +71,16 @@ def test_kiosk_list():
 
 def test_service_worker():
   # オフライン用: ページを取っておき、つながらないときは取っておいたページを出す。版が変わると古い取っておきを消す
-  js = sk.service_worker("shake_kiosk.html", "abc123")
-  assert 'const PAGE = "shake_kiosk.html", CACHE = "shake-kiosk-" + "abc123";' in js
+  js = sk.service_worker("index.html", "abc123")
+  assert 'const PAGE = "index.html", PREFIX = "shake-kiosk-" + PAGE.replace(' in js and "CACHE = PREFIX + \"abc123\";" in js
   assert "cache.match(PAGE)" in js and "caches.delete(k)" in js and "__" not in js
   # ブラウザの HTTP のキャッシュの古いページを使わない
   assert 'cache: "reload"' in js and 'cache: "no-cache"' in js
-  assert 'navigator.serviceWorker.register("x_sw.js")' in sk.PAGE_HTML.replace("__SW__", '"x_sw.js"')
+  # 同じフォルダのほかのページ(phone.html)とぶつからないように: 取っておきの名前はページごと、受け持つ範囲はそのページだけ
+  assert 'k.startsWith(PREFIX)' in js and 'PAGE === "index.html" && url.pathname.endsWith("/")' in js
+  page = lambda sw: re.search(r"navigator\.serviceWorker\.register\((.*?)\)\.catch", sk.build(kiosk=[], sw=sw)).group(1)
+  assert page("index_sw.js") == '"index_sw.js", { scope: "./" }'
+  assert page("phone_sw.js") == '"phone_sw.js", { scope: "./phone.html" }'
 
 
 def test_tame():
