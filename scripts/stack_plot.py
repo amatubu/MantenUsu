@@ -215,7 +215,7 @@ class StackWindow:
   # 連続波形画像を開く観測点(external_stations.IMAGE_STATIONS の番号)。画面を閉じても次の画面で使う
   vnet_index = next(i for i, st in enumerate(external_stations.IMAGE_STATIONS) if st[0] == "V.KBBY")
   # 縦の大きさに下限を付けるか(TODO 52)。画面を閉じても次の画面で使う
-  scale_floor = False
+  scale_floor = True   # はじめは「下限あり」(静かな1時間で雑音が段いっぱいに描かれない。2026-12-19 に変えた)
 
   def __init__(self, start_dt, station, comp, load_stream, channels,
                log=log_message, show_error=log_message, on_compare=None, overlays=()):
