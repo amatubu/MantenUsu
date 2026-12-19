@@ -84,3 +84,38 @@ def test_write_wav(tmp_path):
     assert w.getsampwidth() == 2
     assert w.getframerate() == ws.SOUND_RATE
     assert w.getnframes() == 1600
+
+
+# 振動スピーカーで揺らす音(shake_samples)。速めて add だけ上げた高さになり、出し方で形が変わる
+def peak_freq(y, rate):
+  f = np.fft.rfftfreq(len(y), 1 / rate)
+  return f[np.argmax(np.abs(np.fft.rfft(y)))]
+
+
+@pytest.mark.parametrize("speed, add, expect", [(4, 0.0, 20.0), (2, 20.0, 30.0), (1, 10.0, 15.0)])
+def test_shake_samples_speed_and_shift(speed, add, expect):
+  x = sine(5.0, 20)
+  y, rate = ws.shake_samples(x, RATE, 0, len(x), None, speed, add, "vib")
+  assert rate == ws.SOUND_RATE
+  assert len(y) == pytest.approx(20 / speed * rate, rel=0.01)
+  assert peak_freq(y, rate) == pytest.approx(expect, abs=0.5)
+  assert np.max(np.abs(y)) == pytest.approx(ws.PEAK_LEVEL, rel=0.02)
+
+
+def test_shake_samples_outputs():
+  x = sine(5.0, 20)
+  mix, rate = ws.shake_samples(x, RATE, 0, len(x), None, 4, 0.0, "mix")
+  lr, _ = ws.shake_samples(x, RATE, 0, len(x), None, 4, 0.0, "lr")
+  assert mix.ndim == 1 and np.max(np.abs(mix)) <= ws.PEAK_LEVEL + 1e-9
+  assert lr.shape[1] == 2
+  # 左は耳の音(20 + 100 Hz)、右は振動(20 Hz)
+  assert peak_freq(lr[:, 0], rate) == pytest.approx(120.0, abs=1.0)
+  assert peak_freq(lr[:, 1], rate) == pytest.approx(20.0, abs=0.5)
+
+
+def test_write_wav_stereo(tmp_path):
+  path = tmp_path / "lr.wav"
+  ws.write_wav(path, np.zeros((1000, 2)), 16000)
+  with wave.open(str(path)) as w:
+    assert w.getnchannels() == 2
+    assert w.getnframes() == 1000

@@ -328,7 +328,9 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
     sound["lines"] = []
     try:
       btn_play.config(text=play_label)
+      btn_shake.config(text=shake_label)
       sound_info.config(text="")
+      shake_info.config(text="")
       if redraw and had_lines:
         canvas.draw_idle()
     except tk.TclError:
@@ -354,7 +356,8 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
     canvas.blit(fig.bbox)
     sound["job"] = wave_win.after(CURSOR_INTERVAL_MS, tick)
 
-  def toggle_sound():
+  # 聴く(mode="ear")・揺らす(mode="shake"。振動スピーカー用、下の段)。どちらも同じ再生で、鳴っていれば止める
+  def toggle_sound(mode="ear"):
     if sound["lines"] or player.path is not None:
       stop_sound()
       return
@@ -367,7 +370,11 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
       return
     tr = traces[0]
     fs = tr.stats.sampling_rate
-    speed = waveform_sound.SPEEDS[speed_combobox.current()]
+    if mode == "shake":
+      _name, speed, add = waveform_sound.SHAKE_CHOICES[shake_combobox.current()]
+      out = waveform_sound.SHAKE_OUTPUTS[shake_out_combobox.current()][1]
+    else:
+      speed = waveform_sound.SPEEDS[speed_combobox.current()]
     # いま見えている時間の範囲(横軸は各波形の始まりからの秒)
     x_lo, x_hi = fig.axes[0].get_xlim()
     i0 = max(0, int(x_lo * fs))
@@ -387,7 +394,10 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
     wave_win.config(cursor="watch")
     wave_win.update_idletasks()
     try:
-      y, rate = waveform_sound.sound_samples(tr.data, fs, i0, i1, filt["band"], speed)
+      if mode == "shake":
+        y, rate = waveform_sound.shake_samples(tr.data, fs, i0, i1, filt["band"], speed, add, out)
+      else:
+        y, rate = waveform_sound.sound_samples(tr.data, fs, i0, i1, filt["band"], speed)
     finally:
       wave_win.config(cursor="")
     if len(y) == 0:
@@ -403,12 +413,37 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
       messagebox.showerror("音で聴く", "音を鳴らせませんでした。", parent=wave_win)
       return
     sound["t0"] = time.monotonic()
-    btn_play.config(text=stop_label)
-    sound_info.config(text=f"{sound['dur']:.0f} 秒")
+    sound["mode"] = mode
+    (btn_shake if mode == "shake" else btn_play).config(text=stop_label if mode == "ear" else shake_stop_label)
+    (shake_info if mode == "shake" else sound_info).config(text=f"{sound['dur']:.0f} 秒")
     tick()
 
   btn_play.config(command=toggle_sound)
   shortcuts.bind(wave_win, "k", toggle_sound)
+
+  # --- 振動スピーカーで揺らす(TODO 62 の続き。展示のページ shake_kiosk.py と同じ鳴らし方) ---
+  #   拠点名・成分・フィルタ・範囲は「聴く」と同じ。フィルタが「なし」なら 2〜30 Hz(もとの速さは 2〜80 Hz)
+  #   揺らし方: ×4(近い地震)・×2 +20 Hz(遠くの地震)・×1 +10 Hz(列車)。出し方: 振動と耳の音(+100 Hz)を混ぜる・左が耳 / 右が振動・振動だけ
+  #   キー: 揺らす・止める ⌘Y(Windows は Ctrl+Y)
+  shake_frame = ttk.Frame(wave_win, padding=(10, 6, 10, 0))
+  shake_frame.pack(side=tk.BOTTOM, fill=tk.X, before=sound_frame)
+  ttk.Label(shake_frame, text="振動スピーカーで揺らす 揺らし方:").pack(side=tk.LEFT, padx=(0, 5))
+  shake_combobox = ttk.Combobox(shake_frame, values=[name for name, _s, _a in waveform_sound.SHAKE_CHOICES],
+                                state="readonly", width=18)
+  shake_combobox.current(0)
+  shake_combobox.pack(side=tk.LEFT, padx=(0, 8))
+  ttk.Label(shake_frame, text="出し方:").pack(side=tk.LEFT, padx=(0, 5))
+  shake_out_combobox = ttk.Combobox(shake_frame, values=[name for name, _k in waveform_sound.SHAKE_OUTPUTS],
+                                    state="readonly", width=16)
+  shake_out_combobox.current(0)
+  shake_out_combobox.pack(side=tk.LEFT, padx=(0, 10))
+  shake_label = shortcuts.with_label("▶ 揺らす", "y")
+  shake_stop_label = shortcuts.with_label("■ 止める", "y")
+  btn_shake = ttk.Button(shake_frame, text=shake_label, width=12, command=lambda: toggle_sound("shake"))
+  btn_shake.pack(side=tk.LEFT)
+  shake_info = ttk.Label(shake_frame, text="", foreground="#555555")
+  shake_info.pack(side=tk.LEFT, padx=(10, 0))
+  shortcuts.bind(wave_win, "y", lambda: toggle_sound("shake"))
 
   # 波形や左のラベル(2x2 では枠の上の拠点名)をクリックしたら、その拠点(と成分)を選ぶ(Web 版の波形のページと同じ操作)
   #   虫めがね・移動(ツールバー)を使っている間は選ばない
