@@ -52,7 +52,7 @@ class TestClickSelectsStation(unittest.TestCase):
                            side_effect=lambda st: figs.append(real(st)) or figs[-1]):
       win = waveform_window.open_waveform_window(self.root, make_stream(stations), "test")
     self.addCleanup(lambda: win.winfo_exists() and win.event_generate("<<CloseWaveform>>"))
-    combos = [w for w in walk(win) if isinstance(w, ttk.Combobox)]
+    combos = [w.choice for w in walk(win) if isinstance(w, ttk.OptionMenu)]
     return figs[0], combos[0], combos[2]   # 拠点名、フィルタ、成分、速さの順
 
   def click_axes(self, fig, ax):

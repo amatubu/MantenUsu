@@ -16,6 +16,7 @@ from plot_common import NM_TO_CM, get_component_color
 from ps_picker import plot_ps_arrival_time
 from hypocenter_window import plot_hypocenter
 import phone_records
+import app_paths
 import shortcuts
 import station_names as display_names   # 拠点名の読み替え(この中の関数 station_names と別の名前にする)
 import waveform_sound
@@ -176,6 +177,35 @@ def draw_station_grid(fig, ordered_st, title_str):
   fit_time_axis(first_ax, ordered_st)
   set_figure_title(fig, ordered_st, title_str)
 
+# 選ぶ欄(ttk.OptionMenu)。Mac では OS のポップアップメニューになり、開くと今選んでいるものがボタンの上に重なる
+#   (ttk.Combobox は画面の下のほうで開くと一覧が上に寄せられ、マウスの下の一番下の項目が選ばれたように見えるため)
+#   ttk.Combobox と同じように get・set・current・["values"] で使う。command は選んだときに引数なしで呼ぶ
+class Choice:
+  def __init__(self, parent, values, width, command=None):
+    self.values = list(values)
+    self.var = tk.StringVar(value=self.values[0] if self.values else "")
+    self.widget = ttk.OptionMenu(parent, self.var, self.var.get(), *self.values,
+                                 command=(lambda _value: command()) if command else None)
+    self.widget.config(width=width)
+    self.widget.choice = self   # 部品からこの欄を引けるように(テストで使う)
+  def get(self):
+    return self.var.get()
+  def set(self, value):
+    self.var.set(value)
+  def current(self, index=None):
+    if index is None:
+      return self.values.index(self.var.get()) if self.var.get() in self.values else -1
+    self.var.set(self.values[index])
+  def __getitem__(self, key):
+    if key != "values":
+      raise KeyError(key)
+    return self.values
+  def pack(self, **kw):
+    self.widget.pack(**kw)
+
+# 下の操作の段のうち、フィルタ・音で聴く・揺らす・iPhone の段を出しておくか(settings.json に残す。はじめは隠す)
+TOOLS_SETTING = "waveform_tools_open"
+
 # 指定期間の波形表示ウィンドウを開く(震度推定・P波・S波検出のボタンつき)
 #   parent     ... 親ウィンドウ
 #   st         ... SACファイルから読み込んだStream
@@ -253,51 +283,56 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
   canvas.draw()
 
   # 2. 下部にコントロール用フレームを配置する
+  #   いちばん下の段(control_frame)はいつも出す: 拠点名、震度推定・P波・S波検出・震源推定、範囲、並べ方、「音・振動 ▲/▼」
+  #   その上の段(tools_frame)は「音・振動」で出す・隠す: 表示のフィルタ・音で聴く、振動スピーカーで揺らす、iPhone の揺れ
   control_frame = ttk.Frame(wave_win, padding=10)
   control_frame.pack(side=tk.BOTTOM, fill=tk.X)
+  tools_frame = ttk.Frame(wave_win)
 
-  # --- 上の段: 拠点名、表示のフィルタ、波形を音で聴く(TODO 48) ---
-  #   拠点名は、震度推定・P波・S波検出(下の段)と音で聴く拠点で共通
+  # 拠点名(いちばん下の段の左)。震度推定・P波・S波検出と、音で聴く・揺らす拠点で共通
+  #   表示は読み替えた名前(station_names)で、選んだら内部名に戻す
+  stations = sorted(list(set(tr.stats.station for tr in ordered_st)))
+  ttk.Label(control_frame, text="拠点名:").pack(side=tk.LEFT, padx=(0, 5))
+  station_combobox = Choice(control_frame, [display_names.full(s) for s in stations], width=13)
+  station_combobox.pack(side=tk.LEFT, padx=(0, 10))
+  ttk.Separator(control_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(6, 12))
+
+  # --- 表示のフィルタ、波形を音で聴く(TODO 48) ---
   #   聴く範囲は、いま見えている時間の範囲(虫めがねで拡大していれば、その範囲)。再生中は選んだ拠点の波形の上を緑の線が動く
   #   キー: 聴く・止める ⌘K(Windows は Ctrl+K)
-  sound_frame = ttk.Frame(wave_win, padding=(10, 6, 10, 0))
-  sound_frame.pack(side=tk.BOTTOM, fill=tk.X)
+  sound_frame = ttk.Frame(tools_frame, padding=(10, 6, 10, 0))
+  sound_frame.pack(side=tk.TOP, fill=tk.X)
 
-  # 読み込まれたデータから重複のない拠点名リストを作成
-  stations = sorted(list(set(tr.stats.station for tr in ordered_st)))
-  # 拠点名のドロップダウン（コンボボックス）。表示は読み替えた名前(station_names)で、選んだら内部名に戻す
-  ttk.Label(sound_frame, text="拠点名:").pack(side=tk.LEFT, padx=(0, 5))
-  station_combobox = ttk.Combobox(sound_frame, values=[display_names.full(s) for s in stations],
-                                  state="readonly", width=15)
-  if stations:
-    station_combobox.current(0)  # 初期選択
-  station_combobox.pack(side=tk.LEFT, padx=(0, 10))
-  ttk.Separator(sound_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(6, 12))
-
-  ttk.Label(sound_frame, text="フィルタ:").pack(side=tk.LEFT, padx=(0, 5))
-  filter_combobox = ttk.Combobox(sound_frame, values=[name for name, _band in waveform_sound.FILTER_CHOICES],
-                                 state="readonly", width=14)
-  filter_combobox.current(0)
-  filter_combobox.pack(side=tk.LEFT, padx=(0, 10))
-
-  def on_filter(_event=None):
-    filt["name"] = filter_combobox.get()
-    filt["band"] = dict(waveform_sound.FILTER_CHOICES)[filt["name"]]
+  # フィルタを変えたり iPhone を並べたりして描き直すときは、虫めがねで拡大した横の範囲を保つ
+  #   (ツールバーの「ホーム」は全体の範囲のまま)
+  def redraw_keep_zoom():
+    xlim = fig.axes[0].get_xlim() if fig.axes else None
     stop_sound(redraw=False)
     draw(view["st"])
     canvas.draw()
     toolbar.update()
-  filter_combobox.bind("<<ComboboxSelected>>", on_filter)
+    if xlim is not None and fig.axes:
+      toolbar.push_current()          # 全体の範囲を「ホーム」にする
+      fig.axes[0].set_xlim(xlim)      # 横軸はどの段も共通
+      toolbar.push_current()
+      canvas.draw_idle()
+
+  def on_filter():
+    filt["name"] = filter_combobox.get()
+    filt["band"] = dict(waveform_sound.FILTER_CHOICES)[filt["name"]]
+    redraw_keep_zoom()
+
+  ttk.Label(sound_frame, text="フィルタ:").pack(side=tk.LEFT, padx=(0, 5))
+  filter_combobox = Choice(sound_frame, [name for name, _band in waveform_sound.FILTER_CHOICES], width=13,
+                           command=on_filter)
+  filter_combobox.pack(side=tk.LEFT, padx=(0, 10))
 
   ttk.Separator(sound_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=(6, 12))
   ttk.Label(sound_frame, text="音で聴く 成分:").pack(side=tk.LEFT, padx=(0, 5))
-  comp_combobox = ttk.Combobox(sound_frame, values=[f"{name}({c})" for c, name in COMP_NAMES.items()],
-                               state="readonly", width=8)
-  comp_combobox.current(0)
+  comp_combobox = Choice(sound_frame, [f"{name}({c})" for c, name in COMP_NAMES.items()], width=7)
   comp_combobox.pack(side=tk.LEFT, padx=(0, 8))
   ttk.Label(sound_frame, text="速さ:").pack(side=tk.LEFT, padx=(0, 5))
-  speed_combobox = ttk.Combobox(sound_frame, values=[f"×{v}" for v in waveform_sound.SPEEDS],
-                                state="readonly", width=5)
+  speed_combobox = Choice(sound_frame, [f"×{v}" for v in waveform_sound.SPEEDS], width=4)
   speed_combobox.current(waveform_sound.SPEEDS.index(waveform_sound.DEFAULT_SPEED))
   speed_combobox.pack(side=tk.LEFT, padx=(0, 10))
   play_label = shortcuts.with_label("▶ 聴く", "k")
@@ -423,19 +458,23 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
 
   # --- 振動スピーカーで揺らす(TODO 62 の続き。展示のページ shake_kiosk.py と同じ鳴らし方) ---
   #   拠点名・成分・フィルタ・範囲は「聴く」と同じ。フィルタが「なし」なら 2〜30 Hz(もとの速さは 2〜80 Hz)
-  #   揺らし方: ×4(近い地震)・×2 +20 Hz(遠くの地震)・×1 +10 Hz(列車)。出し方: 振動と耳の音(+100 Hz)を混ぜる・左が耳 / 右が振動・振動だけ
+  #   揺らし方: ×4(近い地震)・×2 +20 Hz(遠くの地震)・×1 +10 Hz(列車・花火。フィルタを D にする)。出し方: 振動と音(耳で聞く音。+100 Hz)を混ぜる・左が音 / 右が振動・振動だけ
   #   キー: 揺らす・止める ⌘Y(Windows は Ctrl+Y)
-  shake_frame = ttk.Frame(wave_win, padding=(10, 6, 10, 0))
-  shake_frame.pack(side=tk.BOTTOM, fill=tk.X, before=sound_frame)
+  shake_frame = ttk.Frame(tools_frame, padding=(10, 6, 10, 0))
+  shake_frame.pack(side=tk.TOP, fill=tk.X)
   ttk.Label(shake_frame, text="振動スピーカーで揺らす 揺らし方:").pack(side=tk.LEFT, padx=(0, 5))
-  shake_combobox = ttk.Combobox(shake_frame, values=[name for name, _s, _a in waveform_sound.SHAKE_CHOICES],
-                                state="readonly", width=18)
-  shake_combobox.current(0)
+  # 揺らし方を選んだら、その揺らし方に合うフィルタに変える(列車・花火は D 20〜40 Hz、地震は なし。waveform_sound.SHAKE_FILTER)
+  def on_shake_choice():
+    _name, speed, _add = waveform_sound.SHAKE_CHOICES[shake_combobox.current()]
+    name = waveform_sound.SHAKE_FILTER.get(speed)
+    if name and filter_combobox.get() != name:
+      filter_combobox.set(name)
+      on_filter()
+  shake_combobox = Choice(shake_frame, [name for name, _s, _a in waveform_sound.SHAKE_CHOICES], width=20,
+                          command=on_shake_choice)
   shake_combobox.pack(side=tk.LEFT, padx=(0, 8))
   ttk.Label(shake_frame, text="出し方:").pack(side=tk.LEFT, padx=(0, 5))
-  shake_out_combobox = ttk.Combobox(shake_frame, values=[name for name, _k in waveform_sound.SHAKE_OUTPUTS],
-                                    state="readonly", width=16)
-  shake_out_combobox.current(0)
+  shake_out_combobox = Choice(shake_frame, [name for name, _k in waveform_sound.SHAKE_OUTPUTS], width=15)
   shake_out_combobox.pack(side=tk.LEFT, padx=(0, 10))
   shake_label = shortcuts.with_label("▶ 揺らす", "y")
   shake_stop_label = shortcuts.with_label("■ 止める", "y")
@@ -472,8 +511,8 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
   #   iPhone の加速度を 0.1 Hz の高域通過のあと積分した速度を、満点の拠点の下(2x2 では3段目)に並べる
   #   iPhone の時刻は満点より 1〜3 秒遅れることがあるので、「早める」の秒数でそろえられるようにする
   if phone_records.available():
-    phone_frame = ttk.Frame(wave_win, padding=(10, 6, 10, 0))
-    phone_frame.pack(side=tk.BOTTOM, fill=tk.X)
+    phone_frame = ttk.Frame(tools_frame, padding=(10, 6, 10, 0))
+    phone_frame.pack(side=tk.TOP, fill=tk.X)
     phone_var = tk.BooleanVar(value=False)
     shift_var = tk.StringVar(value="0.0")
     phone_info = ttk.Label(phone_frame, text="", foreground="#555555")
@@ -485,15 +524,12 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
         shift_var.set(f"{phone['shift']:.1f}")
         return
       phone["on"], phone["shift"] = phone_var.get(), shift
-      stop_sound(redraw=False)
       wave_win.config(cursor="watch")
       wave_win.update_idletasks()
       try:
-        draw(view["st"])
+        redraw_keep_zoom()
       finally:
         wave_win.config(cursor="")
-      canvas.draw()
-      toolbar.update()
       missing = phone["on"] and phone["st"] is None
       phone_info.config(text="この時間の iPhone の記録はありません" if missing else "")
 
@@ -632,12 +668,40 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
       return "縦に並べる" if layout["grid"] else "拠点ごとに2x2"
     def toggle_layout():
       layout["grid"] = not layout["grid"]
-      stop_sound(redraw=False)
-      draw(view["st"])
-      canvas.draw()
-      toolbar.update()   # ツールバーの「戻る・ホーム」の履歴を新しい表示に合わせる
+      redraw_keep_zoom()   # ツールバーの「戻る・ホーム」の履歴も新しい表示に合わせる
       btn_layout.config(text=layout_label())
     btn_layout = ttk.Button(control_frame, text=layout_label(), command=toggle_layout)
     btn_layout.pack(side=tk.RIGHT)
+
+  # 「音・振動 ▲ / ▼」: フィルタ・音で聴く・揺らす・iPhone の段を出す・隠す(いちばん下の段の右)。選んだほうは次の画面でも使う
+  #   出し入れしても、ウィンドウの大きさは変えず、波形の図の高さで合わせる
+  tools = {"open": bool(app_paths.load_settings().get(TOOLS_SETTING, False))}
+  def tools_label():
+    return "音・振動・フィルタ ▼" if tools["open"] else "音・振動・フィルタ ▲"
+  def show_tools():
+    if tools["open"]:
+      tools_frame.pack(side=tk.BOTTOM, fill=tk.X, after=control_frame)
+    else:
+      tools_frame.pack_forget()
+    btn_tools.config(text=tools_label())
+  def toggle_tools():
+    tools["open"] = not tools["open"]
+    show_tools()
+    app_paths.save_settings({**app_paths.load_settings(), TOOLS_SETTING: tools["open"]})
+  btn_tools = ttk.Button(control_frame, text=tools_label(), command=toggle_tools)
+  btn_tools.pack(side=tk.RIGHT, padx=(16, 10) if can_grid else (16, 0))
+  show_tools()
+
+  # 画面に出て大きさが決まったら、その大きさに留める(段を出し入れしても、中身につられてウィンドウの大きさが変わらないように)
+  def fix_size(tries=0):
+    try:
+      if not wave_win.winfo_ismapped() or wave_win.winfo_width() <= 1:
+        if tries < 100:
+          wave_win.after(100, lambda: fix_size(tries + 1))
+        return
+      wave_win.geometry(f"{wave_win.winfo_width()}x{wave_win.winfo_height()}")
+    except tk.TclError:
+      pass   # 先に閉じられた
+  wave_win.after(100, fix_size)
 
   return wave_win
