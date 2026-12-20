@@ -6,7 +6,7 @@
 #     有珠山だけで揺れていれば有珠山の近くの地震、樽前山でも同じころに揺れていれば遠くの地震とみられる
 #   気象庁の V.USHU(東有珠大平通)は傾斜計だけで、地震計の画像が無いので入れない
 #   画像はページを開いたときに防災科研のサーバーから読む(このファイルには入れない。V-net の図は再配布できないので、教材には使わない)
-#   ページでは、日付・時・成分を選ぶ。←・→ で 1 時間前・後、U・N・E で成分。画像を押すと防災科研のページ、「PS」は PostScript
+#   ページでは、日付・時・成分を選ぶ。←・→ で 1 時間前・後、U・N・E で成分、「最新」(L)で画像が出ているいちばん新しい時間。画像を押すと防災科研のページ、「PS」は PostScript
 #   (細かい図。vnet_ps_pdf.py で PDF にできる)。アドレスに ?t=2026121821&comp=U を付けると、その時間から開く
 #   上の帯に気象庁のページへのリンク: 見ている日の震源リスト(daily_map/YYYYMMDD.html)、震度データベース(?ByPref=10 で北海道を選んだ状態。日付は渡せない)、最近の地震情報
 #   使い方: ../venv/bin/python3 scripts/vnet_strace_page.py   → batch_plots/vnet_ps/strace.html
@@ -68,6 +68,11 @@ figcaption a { color: var(--accent); }
 .pic { text-decoration: none; }
 .missing { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 3; color: var(--muted); font-size: 14px; }
 .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+/* スマートフォンなど幅が狭いときは、列の設定によらず縦 1 列に並べる */
+@media (max-width: 700px) {
+  .grid { grid-template-columns: 1fr; }
+  .bar .cols { display: none; }
+}
 </style>
 </head>
 <body>
@@ -77,10 +82,11 @@ figcaption a { color: var(--accent); }
   <select id="hour" aria-label="時"></select>
   <button id="prev" title="1 時間前(←)">◀ 1 時間前</button>
   <button id="next" title="1 時間後(→)">1 時間後 ▶</button>
+  <button id="latest" title="画像が出ているいちばん新しい時間(L)">最新</button>
   <span class="gap"></span>
   <span id="comps"></span>
   <span class="gap"></span>
-  <label>列 <select id="cols"><option>2</option><option selected>3</option><option>4</option></select></label>
+  <label class="cols">列 <select id="cols"><option>2</option><option selected>3</option><option>4</option></select></label>
   <span class="now" id="now"></span>
   <span class="links">気象庁: <a id="dailymap" target="_blank" rel="noopener">この日の震源リスト</a>
     (<a href="https://www.data.jma.go.jp/eqev/data/daily_map/index.html" target="_blank" rel="noopener">日付の一覧</a>)・
@@ -90,7 +96,7 @@ figcaption a { color: var(--accent); }
 <div id="groups"></div>
 <p class="note">画像は防災科学技術研究所の V-net のページ(連続波形画像 1時間プレビュー)から読み込んでいます。画像を押すとそのページ、「PS」は細かい図の PostScript(<code>scripts/vnet_ps_pdf.py</code> で PDF にできます)。
 時刻は日本時間。1 段が 1 分(左が 0 秒、右が 60 秒)。気象庁の V.USHU(東有珠大平通)は傾斜計だけで、地震計の画像がありません。
-キー: ← → 1 時間前・後、U・N・E 成分。<br>
+キー: ← → 1 時間前・後、U・N・E 成分、L 最新。「最新」は、今の時間から 1 時間ずつさかのぼって、画像が出ているいちばん新しい時間を開きます(V-net の画像は、その時間が終わってから 1 時間ほどおくれて出ます)。<br>
 気象庁の震源リストは数日おくれて出ます(まだの日は「ページが見つかりません」)。震度データベースは「北海道で震度 1 以上」の直近 1 週間で開きます(日付はアドレスで渡せないので、開いてから期間を選びます。こちらも数日おくれ)。
 震度 1 以上の地震は「最近の地震情報」にすぐ出ます。<br>V-net の図は再配布できないので、教材には使いません。</p>
 <script>
@@ -159,6 +165,35 @@ function render() {
   store.set("vnetStrace", JSON.stringify({ t: tmString(t), comp: state.comp }));
 }
 function move(hours) { state.t = new Date(state.t.getTime() + hours * 3600e3); render(); }
+// 「最新」: 今の時間から 1 時間ずつさかのぼり、樽前山 HSGR の画像が読めたいちばん新しい時間を開く
+// (図は、その時間が終わってから 1 時間ほどおくれて出る。HSGR が欠けていても 6 時間さかのぼったら止める)
+function probe(st, t) {
+  return new Promise((res) => {
+    const img = new Image();
+    img.onload = () => res(true);
+    img.onerror = () => res(false);
+    img.src = `${BASE}output.php?orgid=${st.org}&netid=${st.net}&stcd=${st.code}&tm=${tmString(t)}&comp=${state.comp}&ext=png&_=${Date.now()}`;
+  });
+}
+async function latest() {
+  const btn = document.getElementById("latest");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = "さがし中…";
+  const all = GROUPS.flatMap((g) => g.stations);
+  const st = all.find((s) => s.code === "V.HSGR") || all[0];
+  const t = new Date();
+  t.setMinutes(0, 0, 0);
+  let found = null;
+  for (let h = 0; h <= 6 && !found; h++) {
+    const c = new Date(t.getTime() - h * 3600e3);
+    if (await probe(st, c)) found = c;
+  }
+  state.t = found || new Date(t.getTime() - 2 * 3600e3);
+  btn.disabled = false;
+  btn.textContent = "最新";
+  render();
+}
 
 const hourSel = document.getElementById("hour");
 for (let h = 0; h < 24; h++) hourSel.add(new Option(`${pad(h)}時`, String(h)));
@@ -172,6 +207,7 @@ for (const [k, name] of COMPS) {
 }
 document.getElementById("prev").onclick = () => move(-1);
 document.getElementById("next").onclick = () => move(+1);
+document.getElementById("latest").onclick = latest;
 function fromInputs() {
   const v = document.getElementById("date").value;
   if (!v) return;
@@ -190,6 +226,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") { move(-1); e.preventDefault(); }
   else if (e.key === "ArrowRight") { move(+1); e.preventDefault(); }
   else if (/^[une]$/i.test(e.key)) { state.comp = e.key.toUpperCase(); render(); }
+  else if (/^l$/i.test(e.key)) latest();
 });
 initial();
 build();
