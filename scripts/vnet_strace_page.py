@@ -55,6 +55,7 @@ h1 { font-size: 19px; margin: 0 0 8px; }
 .bar button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .bar .now { font-weight: 600; margin-left: 4px; }
 .bar .gap { width: 10px; }
+.bar .grp { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
 .bar .links { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 .bar .links a { color: var(--accent); }
 h2 { font-size: 16px; margin: 14px 0 6px; }
@@ -69,22 +70,29 @@ figcaption a { color: var(--accent); }
 .missing { display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 3; color: var(--muted); font-size: 14px; }
 .note { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
 /* スマートフォンなど幅が狭いときは、列の設定によらず縦 1 列に並べる */
+/* 時間の操作と成分のボタンはそれぞれ 1 行に収め、見ている日時の表示(画像にも書いてある)は出さない */
 @media (max-width: 700px) {
   .grid { grid-template-columns: 1fr; }
-  .bar .cols { display: none; }
+  .bar { gap: 6px; }
+  .bar .grp { gap: 4px; }
+  .bar .cols, .bar .now, .bar .gap, .bar .long { display: none; }
+  .bar input, .bar select, .bar button { padding: 4px 6px; font-size: 14px; }
+  .bar #date { min-width: 0; width: 8.6em; }
 }
 </style>
 </head>
 <body>
 <h1>V-net 連続波形画像の一覧(有珠山・樽前山)</h1>
 <div class="bar">
-  <input type="date" id="date" aria-label="日付">
-  <select id="hour" aria-label="時"></select>
-  <button id="prev" title="1 時間前(←)">◀ 1 時間前</button>
-  <button id="next" title="1 時間後(→)">1 時間後 ▶</button>
-  <button id="latest" title="画像が出ているいちばん新しい時間(L)">最新</button>
+  <span class="grp">
+    <input type="date" id="date" aria-label="日付">
+    <select id="hour" aria-label="時"></select>
+    <button id="prev" title="1 時間前(←)" aria-label="1 時間前">◀<span class="long"> 1 時間前</span></button>
+    <button id="next" title="1 時間後(→)" aria-label="1 時間後"><span class="long">1 時間後 </span>▶</button>
+    <button id="latest" title="画像が出ているいちばん新しい時間(L)">最新</button>
+  </span>
   <span class="gap"></span>
-  <span id="comps"></span>
+  <span class="grp" id="comps"></span>
   <span class="gap"></span>
   <label class="cols">列 <select id="cols"><option>2</option><option selected>3</option><option>4</option></select></label>
   <span class="now" id="now"></span>
