@@ -111,14 +111,17 @@ def show_time_axis(ax, with_label=True):
     ax.set_xlabel("Time [s]", fontsize=11)
 
 # 図全体のタイトル(期間・タイトル・波形数)と、縦軸の単位(全波形で共通なので左上に1回だけ表示)
+#   iPhone の記録だけのときは、見出しを「iPhone(iSeismometer)の波形」にする
 def set_figure_title(fig, ordered_st, title_str):
   fig.text(0.01, 0.94, "縦軸: 速度 [cm/s]", fontsize=9, color="#333333")
   start_time, end_time = period_strings(ordered_st)
   title_display = f"{start_time} - {end_time}"
   if title_str:
     title_display += f" : {title_str}"
+  only_phone = all(tr.stats.station == phone_records.STATION for tr in ordered_st)
+  heading = "iPhone(iSeismometer)の波形" if only_phone else "有珠・満点地震計波形"
   fig.suptitle(
-    f"有珠・満点地震計波形 ({title_display}) - 波形数: {len(ordered_st)}",
+    f"{heading} ({title_display}) - 波形数: {len(ordered_st)}",
     fontsize=13,
   )
 
@@ -212,7 +215,9 @@ TOOLS_SETTING = "waveform_tools_open"
 #   title_str  ... 波形上部に表示するタイトル(日本語表示可)
 #   return_to  ... このウィンドウを閉じたときに戻るウィンドウ(Tk)。None ならOS任せ
 #   load_range ... (開始, 終了) の分を渡すと、その範囲の Stream を返す関数(表示の範囲を広げるときに使う)
-def open_waveform_window(parent, st, title_str, return_to=None, load_range=None):
+#   phone_only ... 満点の記録が無く、iPhone の記録だけで開くとき(TODO 63)。震度推定・P波・S波検出は満点用なので押せなくし、
+#                  「iPhone の揺れを並べる」の段も出さない。フィルタ・音で聴く・揺らす・範囲の変更は使える
+def open_waveform_window(parent, st, title_str, return_to=None, load_range=None, phone_only=False):
   ordered_st = sort_stream(st)
   fig = create_waveform_figure(ordered_st)
   # 4拠点のときは拠点ごとに2x2、それ以外は縦に1列に並べる
@@ -247,7 +252,8 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
   wave_win = tk.Toplevel(parent)
   # ウィンドウのタイトル(拠点名と期間)
   start_time, end_time = period_strings(ordered_st)
-  title_stations = ", ".join(dict.fromkeys(display_names.full(tr.stats.station) for tr in ordered_st))
+  title_stations = ", ".join(dict.fromkeys(phone_records.TITLE if tr.stats.station == phone_records.STATION
+                                           else display_names.full(tr.stats.station) for tr in ordered_st))
   wave_win.title(f"波形表示 - {title_stations} ({start_time} - {end_time})")
 
   # Pyplotのグローバル管理からこのfigを外す（他のplt.show()に巻き込まれなくする）
@@ -510,7 +516,7 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
   # --- iPhone(iSeismometer)の揺れを並べる(TODO 63)。記録が見つかるときだけ出す ---
   #   iPhone の加速度を 0.1 Hz の高域通過のあと積分した速度を、満点の拠点の下(2x2 では3段目)に並べる
   #   iPhone の時刻は満点より 1〜3 秒遅れることがあるので、「早める」の秒数でそろえられるようにする
-  if phone_records.available():
+  if phone_records.available() and not phone_only:
     phone_frame = ttk.Frame(tools_frame, padding=(10, 6, 10, 0))
     phone_frame.pack(side=tk.TOP, fill=tk.X)
     phone_var = tk.BooleanVar(value=False)
@@ -580,10 +586,14 @@ def open_waveform_window(parent, st, title_str, return_to=None, load_range=None)
     run_for_station(lambda station_st: plot_ps_arrival_time(station_st, return_to=wave_win))
   def hypocenter():
     plot_hypocenter(view["st"], return_to=wave_win)
-  ttk.Button(control_frame, text=shortcuts.with_label("震度推定", "i"), command=intensity).pack(side=tk.LEFT, padx=(0, 10))
-  ttk.Button(control_frame, text=shortcuts.with_label("P波・S波検出", "p"), command=ps_arrival).pack(side=tk.LEFT, padx=(0, 10))
-  shortcuts.bind(wave_win, "i", intensity)
-  shortcuts.bind(wave_win, "p", ps_arrival)
+  analysis_state = tk.DISABLED if phone_only else tk.NORMAL
+  ttk.Button(control_frame, text=shortcuts.with_label("震度推定", "i"), command=intensity,
+             state=analysis_state).pack(side=tk.LEFT, padx=(0, 10))
+  ttk.Button(control_frame, text=shortcuts.with_label("P波・S波検出", "p"), command=ps_arrival,
+             state=analysis_state).pack(side=tk.LEFT, padx=(0, 10))
+  if not phone_only:
+    shortcuts.bind(wave_win, "i", intensity)
+    shortcuts.bind(wave_win, "p", ps_arrival)
   # 「震源推定」ボタン(3拠点以上のとき。全拠点の波形を使う)
   #   P波だけでは4拠点が必要だが、S波の到着時刻も使うので3拠点でも震源を求められる
   # 上の2つは選んだ拠点についての処理なので、縦の区切り線で分ける

@@ -25,6 +25,7 @@ from quake_list_window import QuakeListWindow
 from stack_plot import StackFigure, StackWindow, find_trace
 from stack_overlays import QuakeOverlay, TrainOverlay, draw_on_image
 from waveform_window import open_waveform_window
+import phone_records
 from drive_downloader import load_folder_id, download_file_from_drive, list_folder, DriveFileNotFoundError, DownloadCancelled
 from hypocenter import load_stations, LocalProjection
 import quake_detect
@@ -654,6 +655,10 @@ warnings.filterwarnings(
 #     記録は endDate とのずれ(1 日に約 1 秒)も直す。それでも 1〜3 秒遅れることがあるので、画面で「iPhone の時刻を ○ 秒早める」でそろえる。
 #     記録は Mac の iSeismometer が受け取ったフォルダ、experiment の中、settings.json の iphone_recordings_dirs からさがす。
 #     震度推定・音で聴く・震源推定には使わない(満点の波形だけ)
+#     満点の記録が無い期間も見られるようにした(2026-12-22): メイン画面の「実行」で満点の ZIP・WIN が見つからず、その期間に
+#     iPhone の記録があれば「iPhone の記録だけで表示しますか?」とたずね、波形表示の画面に iPhone の 3 成分を縦に並べる(履歴にも残る。
+#     phone_records.load_period、open_waveform_window の phone_only)。フィルタ・音で聴く・揺らす・範囲の変更は使え、震度推定・
+#     P波・S波検出は押せない
 #     やること: 満点のデータ(daily_zips は 11/15 まで)を取り出したら、12/11 浦河沖 M5.0・12/18 北海道東方沖 M7.1 で並べて確かめる
 
 # クラス定義
@@ -696,6 +701,8 @@ class MantenUsuSeismographApp:
     self.history_file = app_paths.HISTORY_FILE   # ユーザーの設定に置く(キャッシュの output とは分ける)
     # 手元に無い日のZIPを Googleドライブからダウンロードするか(ダウンロードの画面を出せない別スレッドの処理では False にする)
     self.allow_download = True
+    # 満点の記録(ZIP・WIN)が期間に無かったか(prepare_sacs で立てる。iPhone の記録だけで開くかたずねるのに使う)
+    self.no_manten_data = False
 
     # WINファイル等の出力先フォルダを作成(既にあればok)
     self.output_base.mkdir(parents=True, exist_ok=True)
@@ -1288,7 +1295,12 @@ class MantenUsuSeismographApp:
       return win
 
     # --- ZIP から取り出して SAC に変換する(作業用のフォルダで行い、SAC だけをキャッシュに置く) ---
-    if not self.prepare_sacs(start_dt, end_dt, dest_dir):
+    #   満点の記録が無い期間は、iPhone の記録があればそれだけで開くかたずねる(TODO 63)
+    self.no_manten_data = False
+    if not self.prepare_sacs(start_dt, end_dt, dest_dir, no_data_dialog=False):
+      if self.no_manten_data:
+        return self.open_phone_only(start_dt, end_dt, start_str, end_str, title_str, return_to,
+                                    add_to_history and not is_history_reload)
       return
 
     # --- 履歴に追加してプロット ---
@@ -1320,11 +1332,13 @@ class MantenUsuSeismographApp:
   #    1時間分の WINファイル(約190個)をキャッシュの中で作って消すと、それだけで8秒ほどかかるため)
   #   前の版のキャッシュで、dest_dir に結合前の WINファイルが残っていれば、それから変換する
   #   戻り値 ... 用意できたら True
-  def prepare_sacs(self, start_dt, end_dt, dest_dir, show_dialog=True):
+  #   no_data_dialog ... False なら、満点の記録が無いときの警告を出さず、self.no_manten_data を True にする
+  #                      (呼んだ側で iPhone の記録だけで開くかたずねる)
+  def prepare_sacs(self, start_dt, end_dt, dest_dir, show_dialog=True, no_data_dialog=True):
     dest_dir.mkdir(parents=True, exist_ok=True)
     if win_pipeline.find_raw_wins(dest_dir):
       return self.convert_wins_to_sacs(dest_dir, show_dialog)
-    target_zips = self.find_target_zips(start_dt, end_dt, show_dialog)
+    target_zips = self.find_target_zips(start_dt, end_dt, show_dialog and no_data_dialog)
     if not target_zips:
       return False
     with tempfile.TemporaryDirectory(prefix="UsuMantenViewer_") as work:
@@ -1340,7 +1354,8 @@ class MantenUsuSeismographApp:
         return False
       # 該当するWINファイルがひとつもなかったときはエラー
       if count == 0:
-        if show_dialog:
+        self.no_manten_data = True
+        if show_dialog and no_data_dialog:
           messagebox.showwarning(
             "警告",
             "指定範囲内に該当するWINファイルが存在しませんでした（0件抽出）。",
@@ -1475,6 +1490,7 @@ class MantenUsuSeismographApp:
     # 期間に該当するZipファイルが無ければエラー
     target_zips = win_pipeline.find_zips(self.zips_root, dates)
     if not target_zips:
+      self.no_manten_data = True
       if show_dialog:
         messagebox.showwarning(
           "警告", "指定された期間に一致するZIPファイルが見つかりませんでした。"
@@ -1513,6 +1529,28 @@ class MantenUsuSeismographApp:
       messagebox.showerror("エラー", "SACファイルを開くことができません。WINファイルからの変換に失敗した可能性があります。")
       return
     return open_waveform_window(self.root, st, title_str, return_to, load_range=self.load_range_stream)
+
+  # 満点の記録が無い期間を、iPhone(iSeismometer)の記録だけで開く(TODO 63)
+  #   iPhone の記録があればたずね、「はい」なら波形表示の画面を開いて履歴に残す。記録が無ければ、満点も iPhone も無いと知らせる
+  #   戻り値 ... 開いた波形表示の画面(開かなければ None)
+  def open_phone_only(self, start_dt, end_dt, start_str, end_str, title_str, return_to, add_to_history):
+    st = phone_records.load_period(start_dt, end_dt) if phone_records.available() else None
+    if st is None:
+      messagebox.showwarning("警告", "指定された期間の満点の記録(ZIPファイル・WINファイル)が見つかりませんでした。\n"
+                             "iPhone(iSeismometer)の記録もありませんでした。")
+      return None
+    if not messagebox.askyesno("満点の記録がありません",
+                               "指定された期間の満点の記録(ZIPファイル・WINファイル)が見つかりませんでした。\n\n"
+                               "iPhone(iSeismometer)の記録があります。iPhone の記録だけで表示しますか?\n"
+                               "(震度推定・P波・S波検出は使えません)"):
+      return None
+    if add_to_history:
+      self.add_history(start_str, end_str, title_str)
+    return open_waveform_window(self.root, st, title_str, return_to, load_range=self.load_phone_range, phone_only=True)
+
+  # iPhone の記録だけの波形表示で、表示の範囲を広げたときに読み込む
+  def load_phone_range(self, start_dt, end_dt):
+    return phone_records.load_period(start_dt, end_dt)
 
   # 波形表示の画面で表示の範囲を広げたときに、その範囲の波形を用意して読み込む(TODO 24。履歴には残さない)
   #   start_dt, end_dt ... 開始・終了の分(終了の分も含む。実行ボタンと同じ)

@@ -13,6 +13,7 @@
 #   時刻は UTC で入っているので、満点の SAC と同じ日本時間に直す。Mac が受け取った記録は iPhone の時計で数えるため
 #   1 日に約 1 秒進むので、.json の endDate とのずれから直す。それでも満点より 1〜3 秒遅れることがある
 #   (12/11 浦河沖・12/18 北海道東方沖で確かめた)ので、画面で秒をずらせるようにしている
+#   満点の記録が無い期間は、iPhone の記録だけで波形表示の画面を開ける(load_period。メイン画面の「実行」でたずねる)
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,6 +41,8 @@ GAP_SECONDS = 0.05
 MIN_SEGMENT_SECONDS = 20
 # 送信が切れたファイルは endDate がつなぎ直した時刻になるので、ずれがこれを超えたら直さない [秒]
 MAX_DRIFT_SECONDS = 60
+# iPhone の記録だけで見るときのサンプリング間隔 [秒](満点と同じ 100 Hz)
+PERIOD_DELTA = 0.01
 
 _index = {"key": None, "files": []}
 
@@ -196,6 +199,15 @@ def load(start, npts, delta, shift=0.0):
     tr.stats.delta = delta
     st.append(tr)
   return st
+
+
+# 満点の記録が無いときに、iPhone の記録だけで見るための Stream(load と同じ形。100 Hz にそろえる)
+#   start_dt, end_dt ... 開始・終了の分(日本時間の datetime。終了の分も含む。メイン画面の「実行」と同じ)
+#   戻り値 ... 3 本の Stream。その期間に記録が無ければ None
+def load_period(start_dt, end_dt, delta=PERIOD_DELTA):
+  start = UTCDateTime(start_dt)
+  npts = int(round((end_dt - start_dt).total_seconds() / delta + 60 / delta))
+  return load(start, npts, delta)
 
 
 # 加速度 [m/s²] → 速度 [m/s]。重力と傾きの分を除き、0.1 Hz の高域通過のあと積分し、もう一度高域通過する
