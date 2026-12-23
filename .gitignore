@@ -4,7 +4,8 @@ source_zips/
 raw/
 tools/*
 output/*
-service_account/*
+# Googleドライブの鍵(リリース用のフォルダの中にあるものも、どの階層でも入れない)
+service_account/
 batch_plots/*
 scripts/__pycache__/*
 test_scripts/*
